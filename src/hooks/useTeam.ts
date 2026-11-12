@@ -59,37 +59,15 @@ export function useAddStaff() {
   };
 }
 
-export function useResetStaffPassword() {
-  return async (
-    shopId: string,
-    userId: string,
-    newPassword: string,
-  ): Promise<void> => {
-    const res = await fetch("/api/admin/reset-staff-password", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        shop_id: shopId,
-        user_id: userId,
-        new_password: newPassword,
-      }),
-      signal: AbortSignal.timeout(12000),
-    }).catch(() => {
-      throw new Error(
-        "Request timed out. Check your connection and try again.",
-      );
-    });
-
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Failed to reset password");
-  };
-}
-
-export function useDeleteStaff() {
+/**
+ * Remove a staff member from this shop only. Their account, other shops and
+ * history are not affected (enforced by remove_staff_member in the database).
+ */
+export function useRemoveStaffFromShop() {
   const qc = useQueryClient();
 
   return async (shopId: string, userId: string): Promise<void> => {
-    const res = await fetch("/api/admin/delete-staff", {
+    const res = await fetch("/api/shop/members/remove", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ shop_id: shopId, user_id: userId }),
@@ -100,9 +78,9 @@ export function useDeleteStaff() {
       );
     });
 
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok)
-      throw new Error(data.error || "Failed to delete staff account");
+      throw new Error(data.error || "Failed to remove member from this shop");
 
     qc.invalidateQueries({ queryKey: teamKeys.all(shopId) });
   };

@@ -7,12 +7,7 @@ import {
   selectUser,
   selectProfile,
 } from "@/stores/authStore";
-import {
-  useTeam,
-  useAddStaff,
-  useResetStaffPassword,
-  useDeleteStaff,
-} from "@/hooks/useTeam";
+import { useTeam, useAddStaff, useRemoveStaffFromShop } from "@/hooks/useTeam";
 import type { TeamMember } from "@/types/app";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Modal } from "@/components/ui/Modal";
@@ -32,8 +27,7 @@ export function TeamSection({ maxStaff }: { maxStaff: number }) {
   } = useTeam(shopId);
 
   const addStaff = useAddStaff();
-  const resetStaffPassword = useResetStaffPassword();
-  const deleteStaff = useDeleteStaff();
+  const removeStaffFromShop = useRemoveStaffFromShop();
 
   const [staffEmail, setStaffEmail] = useState("");
   const [staffName, setStaffName] = useState("");
@@ -48,9 +42,8 @@ export function TeamSection({ maxStaff }: { maxStaff: number }) {
 
   // Management Modal State
   const [managingMember, setManagingMember] = useState<TeamMember | null>(null);
-  const [newPassword, setNewPassword] = useState("");
   const [isManaging, setIsManaging] = useState(false);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -63,9 +56,16 @@ export function TeamSection({ maxStaff }: { maxStaff: number }) {
       return;
     setIsAdding(true);
     try {
-      const result = await addStaff(shopId, staffEmail, staffPassword, staffName);
+      const result = await addStaff(
+        shopId,
+        staffEmail,
+        staffPassword,
+        staffName,
+      );
       if (result.invited) {
-        toast.success("User already has an account. An invitation was sent to them to join your shop.");
+        toast.success(
+          "User already has an account. An invitation was sent to them to join your shop.",
+        );
       } else {
         toast.success("Staff account created successfully.");
       }
@@ -79,34 +79,17 @@ export function TeamSection({ maxStaff }: { maxStaff: number }) {
     }
   }
 
-  async function handleResetPassword() {
-    if (!shopId || !managingMember || newPassword.length < 8) {
-      toast.error("Password must be at least 8 characters.");
-      return;
-    }
-    setIsManaging(true);
-    try {
-      await resetStaffPassword(shopId, managingMember.user_id, newPassword);
-      toast.success("Password reset successfully.");
-      setNewPassword("");
-    } catch (err: unknown) {
-      toast.error(friendlyError(err, "Failed to reset password."));
-    } finally {
-      setIsManaging(false);
-    }
-  }
-
-  async function handleDeleteAccount() {
+  async function handleRemoveFromShop() {
     if (!shopId || !managingMember) return;
 
     setIsManaging(true);
     try {
-      await deleteStaff(shopId, managingMember.user_id);
-      toast.success("Account deleted successfully.");
+      await removeStaffFromShop(shopId, managingMember.user_id);
+      toast.success("Removed from this shop.");
       setManagingMember(null);
-      setShowDeleteConfirm(false);
+      setShowRemoveConfirm(false);
     } catch (err: unknown) {
-      toast.error(friendlyError(err, "Failed to delete account."));
+      toast.error(friendlyError(err, "Failed to remove from this shop."));
     } finally {
       setIsManaging(false);
     }
@@ -219,46 +202,19 @@ export function TeamSection({ maxStaff }: { maxStaff: number }) {
         isOpen={!!managingMember}
         onClose={() => {
           setManagingMember(null);
-          setShowDeleteConfirm(false);
+          setShowRemoveConfirm(false);
         }}
         title={`Manage ${managingMember?.full_name?.trim() || "staff member"}`}
       >
         {managingMember && (
           <div className="space-y-6">
-            {/* Reset Password */}
-            <div
-              className="p-4 rounded-lg border"
-              style={{
-                borderColor: "var(--color-border-subtle)",
-                background: "var(--color-surface-1)",
-              }}
+            <p
+              className="text-xs"
+              style={{ color: "var(--color-ink-tertiary)" }}
             >
-              <h4 className="text-sm font-medium mb-1">Reset Password</h4>
-              <p
-                className="text-xs mb-3"
-                style={{ color: "var(--color-ink-tertiary)" }}
-              >
-                Set a new password for this staff member. They will use this to
-                log in.
-              </p>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  className="input text-sm w-full sm:flex-1"
-                  placeholder="New password (min 8 chars)"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                />
-                <button
-                  type="button"
-                  onClick={handleResetPassword}
-                  disabled={isManaging || newPassword.length < 8}
-                  className="btn btn-primary btn-sm w-full sm:w-auto whitespace-nowrap"
-                >
-                  Reset
-                </button>
-              </div>
-            </div>
+              Forgot their password? They can reset it themselves with
+              &ldquo;Forgot password&rdquo; on the sign-in page.
+            </p>
 
             {/* Danger Zone */}
             <div
@@ -275,21 +231,22 @@ export function TeamSection({ maxStaff }: { maxStaff: number }) {
                 Danger Zone
               </h4>
 
-              {!showDeleteConfirm ? (
-                <div className="flex items-center justify-between mt-3">
+              {!showRemoveConfirm ? (
+                <div className="flex items-center justify-between gap-3 mt-3">
                   <span
                     className="text-sm"
                     style={{ color: "var(--color-danger-text)" }}
                   >
-                    Delete this staff account permanently
+                    Remove access to this shop. Their account and any other
+                    shops are not affected.
                   </span>
                   <button
                     type="button"
-                    onClick={() => setShowDeleteConfirm(true)}
-                    className="btn btn-danger btn-sm"
+                    onClick={() => setShowRemoveConfirm(true)}
+                    className="btn btn-danger btn-sm whitespace-nowrap"
                     disabled={isManaging}
                   >
-                    Delete
+                    Remove from this shop
                   </button>
                 </div>
               ) : (
@@ -298,13 +255,14 @@ export function TeamSection({ maxStaff }: { maxStaff: number }) {
                     className="text-sm font-medium"
                     style={{ color: "var(--color-danger-text)" }}
                   >
-                    Delete <strong>{managingMember.full_name}</strong>? This
-                    cannot be undone.
+                    Remove <strong>{managingMember.full_name}</strong> from this
+                    shop? They keep their account and sales history, and can be
+                    invited again later.
                   </p>
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => setShowDeleteConfirm(false)}
+                      onClick={() => setShowRemoveConfirm(false)}
                       className="btn btn-secondary btn-sm flex-1"
                       disabled={isManaging}
                     >
@@ -312,11 +270,11 @@ export function TeamSection({ maxStaff }: { maxStaff: number }) {
                     </button>
                     <button
                       type="button"
-                      onClick={handleDeleteAccount}
+                      onClick={handleRemoveFromShop}
                       className="btn btn-danger btn-sm flex-1"
                       disabled={isManaging}
                     >
-                      {isManaging ? "Deleting…" : "Yes, delete"}
+                      {isManaging ? "Removing…" : "Yes, remove from this shop"}
                     </button>
                   </div>
                 </div>
@@ -466,5 +424,3 @@ export function TeamSection({ maxStaff }: { maxStaff: number }) {
     </>
   );
 }
-
-
