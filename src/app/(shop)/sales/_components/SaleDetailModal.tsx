@@ -32,6 +32,23 @@ interface SaleItem {
   products: { name: string; sku: string | null } | null;
 }
 
+const VARIANT_PRODUCT_MISMATCH_MESSAGE =
+  "This sale has an item whose variant doesn't match its product, so it can't be voided. Please contact support.";
+
+// void_sale raises SQLSTATE 23503 ("Sale item variant … does not belong to
+// product …") when a sale item's variant belongs to a different product. Both
+// the code and the message must match so unrelated 23503 errors keep their
+// existing handling.
+function isVariantProductMismatch(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const { code, message } = err as { code?: unknown; message?: unknown };
+  return (
+    code === "23503" &&
+    typeof message === "string" &&
+    /does not belong to product/i.test(message)
+  );
+}
+
 export function SaleDetailModal({
   sale,
   shopId,
@@ -141,7 +158,11 @@ export function SaleDetailModal({
     } catch (err: unknown) {
       console.error("[SaleDetailModal] voidSale error:", err);
       const msg = err instanceof Error ? err.message : String(err);
-      setVoidError(friendlyError(err, `Failed to void sale: ${msg}`));
+      setVoidError(
+        isVariantProductMismatch(err)
+          ? VARIANT_PRODUCT_MISMATCH_MESSAGE
+          : friendlyError(err, `Failed to void sale: ${msg}`),
+      );
     }
   }
 
