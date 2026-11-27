@@ -1,4 +1,5 @@
 import { adminDb } from "@/lib/admin/db";
+import { requireAdmin } from "@/lib/admin/require-admin";
 import { AdminPageWrapper } from "@/app/admin/_components/AdminUI";
 import { AdminStatGrid, type StatCard } from "./_components/AdminStatGrid";
 import { AdminRecentLogsCard } from "./_components/AdminRecentLogsCard";
@@ -66,6 +67,9 @@ async function getStats() {
 }
 
 export default async function AdminDashboard() {
+  // Defence in depth: the layout check does not re-run on every navigation,
+  // and this page reads with the service role.
+  await requireAdmin();
   const stats = await getStats();
 
   const cards: StatCard[] = [

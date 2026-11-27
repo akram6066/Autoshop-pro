@@ -1,4 +1,5 @@
 import { adminDb } from "@/lib/admin/db";
+import { requireAdmin } from "@/lib/admin/require-admin";
 import {
   AdminPageHeader,
   AdminPageWrapper,
@@ -8,6 +9,9 @@ import { TrialSettingsCard } from "./_components/TrialSettingsCard";
 export const metadata = { title: "Settings — Admin" };
 
 export default async function AdminSettingsPage() {
+  // Defence in depth: the layout check does not re-run on every navigation,
+  // and this page reads with the service role.
+  await requireAdmin();
   const { data } = await adminDb()
     .from("app_settings")
     .select("value, updated_at")

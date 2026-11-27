@@ -1,4 +1,5 @@
 import { adminDb } from "@/lib/admin/db";
+import { requireAdmin } from "@/lib/admin/require-admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import {
   AdminCard,
@@ -16,6 +17,9 @@ interface PageProps {
 const PAGE_SIZE = 20;
 
 export default async function AdminUsersPage({ searchParams }: PageProps) {
+  // Defence in depth: the layout check does not re-run on every navigation,
+  // and this page reads with the service role.
+  await requireAdmin();
   const { q = "", page = "1" } = await searchParams;
   const pageNum = Math.max(1, parseInt(page));
 

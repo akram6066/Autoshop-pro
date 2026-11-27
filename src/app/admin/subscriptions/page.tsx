@@ -1,4 +1,5 @@
 import { adminDb } from "@/lib/admin/db";
+import { requireAdmin } from "@/lib/admin/require-admin";
 import {
   AdminPageHeader,
   AdminPageWrapper,
@@ -11,6 +12,9 @@ import {
 import { SubsTable, type SubRow } from "./_components/SubsTable";
 
 export default async function AdminSubscriptionsPage() {
+  // Defence in depth: the layout check does not re-run on every navigation,
+  // and this page reads with the service role.
+  await requireAdmin();
   const db = adminDb();
 
   const [subsRes, plansRes, authData] = await Promise.all([

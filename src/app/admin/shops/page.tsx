@@ -1,4 +1,5 @@
 import { adminDb } from "@/lib/admin/db";
+import { requireAdmin } from "@/lib/admin/require-admin";
 import {
   AdminCard,
   AdminPageHeader,
@@ -23,6 +24,9 @@ interface ProfileRow {
 }
 
 export default async function AdminShopsPage({ searchParams }: PageProps) {
+  // Defence in depth: the layout check does not re-run on every navigation,
+  // and this page reads with the service role.
+  await requireAdmin();
   const { tab = "active" } = await searchParams;
   const db = adminDb();
   const showDeleted = tab === "deleted";

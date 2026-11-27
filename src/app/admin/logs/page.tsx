@@ -1,4 +1,5 @@
 import { adminDb } from "@/lib/admin/db";
+import { requireAdmin } from "@/lib/admin/require-admin";
 import { LogsFilters } from "./_components/LogsFilters";
 import { LogsTable } from "./_components/LogsTable";
 import { ClearLogsButton, PruneLogsButton } from "./_components/LogActions";
@@ -15,6 +16,9 @@ interface PageProps {
 const PAGE_SIZE = 30;
 
 export default async function AdminLogsPage({ searchParams }: PageProps) {
+  // Defence in depth: the layout check does not re-run on every navigation,
+  // and this page reads with the service role.
+  await requireAdmin();
   const { category = "", level = "", page = "1" } = await searchParams;
   const pageNum = Math.max(1, parseInt(page));
   const from = (pageNum - 1) * PAGE_SIZE;
