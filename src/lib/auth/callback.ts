@@ -54,6 +54,11 @@ function hasUnsafeShape(path: string): boolean {
  * backslashes (the URL parser treats "\" as "/" for http(s), so "/\evil.com"
  * resolves to https://evil.com/), control characters, their percent-encoded
  * forms, and anything whose RESOLVED origin differs from `origin`.
+ *
+ * The URL parser NORMALISES dot-segments, so "/.//evil.com" and
+ * "/a/..//evil.com" come out as "//evil.com", a protocol-relative URL that
+ * leaves the origin. The normalised result is therefore checked again, with the
+ * same rules as the input, before it is returned.
  */
 export function safeNextPath(
   raw: string | null | undefined,
@@ -74,7 +79,10 @@ export function safeNextPath(
     const base = new URL(origin);
     const resolved = new URL(raw, base);
     if (resolved.origin !== base.origin) return fallback;
-    return resolved.pathname + resolved.search + resolved.hash;
+    const out = resolved.pathname + resolved.search + resolved.hash;
+    if (hasUnsafeShape(out)) return fallback;
+    if (new URL(out, base).origin !== base.origin) return fallback;
+    return out;
   } catch {
     return fallback;
   }

@@ -52,7 +52,16 @@ export async function GET(request: NextRequest) {
   //
   // By wiring setAll() directly onto the redirect response's cookie jar,
   // the Set-Cookie headers are guaranteed to travel with the 302.
-  const redirectTo = new URL(next, url.origin);
+  // Defence in depth: whatever `next` turned into, the FINAL redirect target
+  // (including the update-password path a recovery sends the user to) must be on
+  // this origin, or the user goes to /dashboard instead.
+  const sameOriginTarget = (path: string): URL => {
+    const target = new URL(path, url.origin);
+    return target.origin === url.origin
+      ? target
+      : new URL("/dashboard", url.origin);
+  };
+  const redirectTo = sameOriginTarget(next);
   const response = NextResponse.redirect(redirectTo);
 
   const supabase = createServerClient(
@@ -83,7 +92,7 @@ export async function GET(request: NextRequest) {
     if (isRecovery) {
       response.headers.set(
         "location",
-        new URL(UPDATE_PASSWORD_PATH, url.origin).toString(),
+        sameOriginTarget(UPDATE_PASSWORD_PATH).toString(),
       );
       if (userId) {
         response.cookies.set(RECOVERY_COOKIE, userId, {
