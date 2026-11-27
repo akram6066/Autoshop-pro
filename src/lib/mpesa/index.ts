@@ -3,10 +3,33 @@ const BASE = {
   production: "https://api.safaricom.co.ke",
 } as const;
 
-function apiBase() {
-  return BASE[
-    (process.env.MPESA_ENVIRONMENT as keyof typeof BASE) ?? "sandbox"
-  ];
+let warnedSandboxInProduction = false;
+
+/**
+ * Which Daraja API to call. Unset means sandbox (unchanged). Any value other
+ * than "sandbox" or "production" is a configuration mistake and is refused
+ * loudly: it used to build a URL from `undefined`. Running the sandbox inside a
+ * PRODUCTION deployment is allowed (it may be intentional while payments are
+ * not live) but is logged once per process so it cannot go unnoticed.
+ */
+export function apiBase() {
+  const env = process.env.MPESA_ENVIRONMENT ?? "sandbox";
+  if (env !== "sandbox" && env !== "production") {
+    throw new Error(
+      `MPESA_ENVIRONMENT must be "sandbox" or "production" (got "${env}")`,
+    );
+  }
+  if (
+    env === "sandbox" &&
+    process.env.VERCEL_ENV === "production" &&
+    !warnedSandboxInProduction
+  ) {
+    warnedSandboxInProduction = true;
+    console.error(
+      "[mpesa] Daraja SANDBOX is active in a PRODUCTION deployment. Set MPESA_ENVIRONMENT=production for live payments.",
+    );
+  }
+  return BASE[env];
 }
 
 // Cache the token and its expiry — Daraja tokens expire in 60 min, refresh at 55 min
