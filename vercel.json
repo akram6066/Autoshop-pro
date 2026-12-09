@@ -5,6 +5,10 @@
       "schedule": "0 1 * * *"
     },
     {
+      "path": "/api/admin/reconcile-mpesa",
+      "schedule": "0 7 * * *"
+    },
+    {
       "path": "/api/admin/trigger-trial-billing",
       "schedule": "0 6 * * *"
     },

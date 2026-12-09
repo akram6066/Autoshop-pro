@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/api/with-auth";
 import { adminDb } from "@/lib/admin/db";
+import {
+  recordSubscriptionEvent,
+  snapshotSubscription,
+} from "@/lib/subscription/events";
 
 export const POST = withAuth(async (_req, { user }) => {
   const { data: sub, error: fetchErr } = await adminDb()
@@ -39,6 +43,7 @@ export const POST = withAuth(async (_req, { user }) => {
     );
   }
 
+  const before = await snapshotSubscription(user.id);
   const { error: updateErr } = await adminDb()
     .from("subscriptions")
     .update({ status: "cancelled", auto_bill_at_end: false })
@@ -50,6 +55,15 @@ export const POST = withAuth(async (_req, { user }) => {
       { status: 500 },
     );
   }
+
+  await recordSubscriptionEvent({
+    userId: user.id,
+    eventType: "cancelled",
+    before,
+    toStatus: "cancelled",
+    actorType: "user",
+    actorId: user.id,
+  });
 
   return NextResponse.json({ ok: true });
 });
