@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { BillingPlan } from "@/lib/plans";
-import type { SubscriptionInfo } from "@/lib/subscription";
-import { isActive, daysLeft } from "@/lib/subscription";
+import type { SubscriptionInfo } from "@/lib/subscription/state";
+import { isActive, daysLeft } from "@/lib/subscription/state";
+import { chargeKes, perMonthKes, periodDays } from "@/lib/subscription/pricing";
 import { SubscribeForm } from "./SubscribeForm";
 
 // ── Colours per plan ──────────────────────────────────────────────────────────
@@ -443,10 +444,11 @@ export function PlanSelector({
           const cfg = PLAN_CONFIG[plan.key] ?? PLAN_CONFIG.pro;
           const isCurrent = sub.plan.name === plan.key && active;
           const isAnnual = billingCycle === "annual";
-          const discount = plan.annualDiscountPct ?? 20;
-          const displayPrice = isAnnual
-            ? Math.round(plan.priceKes * (1 - discount / 100))
-            : plan.priceKes;
+          const displayPrice = perMonthKes(
+            plan.priceKes,
+            plan.annualDiscountPct,
+            billingCycle,
+          );
 
           return (
             <button
@@ -625,7 +627,7 @@ export function PlanSelector({
                 }}
               >
                 {isPro
-                  ? `Renewing extends your ${selectedPlan.displayName} access by 30 days.`
+                  ? `Renewing extends your ${selectedPlan.displayName} access by ${periodDays(billingCycle)} days.`
                   : `Get full ${selectedPlan.displayName} access instantly after payment.`}
               </p>
             </div>
@@ -712,20 +714,11 @@ export function PlanSelector({
                     letterSpacing: "-0.02em",
                   }}
                 >
-                  {(() => {
-                    const discount = selectedPlan.annualDiscountPct ?? 20;
-                    const displayPrice =
-                      billingCycle === "annual"
-                        ? Math.round(
-                            selectedPlan.priceKes * (1 - discount / 100),
-                          )
-                        : selectedPlan.priceKes;
-                    const totalDue =
-                      billingCycle === "annual"
-                        ? displayPrice * 12
-                        : displayPrice;
-                    return `KES ${totalDue.toLocaleString()}`;
-                  })()}
+                  {`KES ${chargeKes(
+                    selectedPlan.priceKes,
+                    selectedPlan.annualDiscountPct,
+                    billingCycle,
+                  ).toLocaleString()}`}
                   <span
                     style={{
                       fontSize: "0.875rem",
@@ -754,16 +747,11 @@ export function PlanSelector({
 
             {/* M-Pesa form */}
             <SubscribeForm
-              priceKes={(() => {
-                const discount = selectedPlan.annualDiscountPct ?? 20;
-                const displayPrice =
-                  billingCycle === "annual"
-                    ? Math.round(selectedPlan.priceKes * (1 - discount / 100))
-                    : selectedPlan.priceKes;
-                return billingCycle === "annual"
-                  ? displayPrice * 12
-                  : displayPrice;
-              })()}
+              priceKes={chargeKes(
+                selectedPlan.priceKes,
+                selectedPlan.annualDiscountPct,
+                billingCycle,
+              )}
               planName={selectedKey ?? "pro"}
               billingCycle={billingCycle}
             />
@@ -809,5 +797,3 @@ export function PlanSelector({
     </div>
   );
 }
-
-

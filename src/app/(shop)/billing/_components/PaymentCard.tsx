@@ -1,5 +1,6 @@
-import type { SubscriptionInfo } from "@/lib/subscription";
+import type { SubscriptionInfo } from "@/lib/subscription/state";
 import type { BillingPlan } from "@/lib/plans";
+import { periodDays } from "@/lib/subscription/pricing";
 import { SubscribeForm } from "./SubscribeForm";
 
 export function PaymentCard({
@@ -29,7 +30,7 @@ export function PaymentCard({
         </h3>
         <p style={{ fontSize: "0.875rem", color: "var(--color-ink-tertiary)" }}>
           {isPro
-            ? `Renewing extends your ${targetPlan.displayName} access by 30 days.`
+            ? `Renewing extends your ${targetPlan.displayName} access by ${periodDays(sub.billing_cycle)} days.`
             : `Get full ${targetPlan.displayName} access instantly after payment.`}
         </p>
       </div>
@@ -177,5 +178,3 @@ export function PaymentCard({
     </div>
   );
 }
-
-

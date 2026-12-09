@@ -1,5 +1,6 @@
-import type { SubscriptionInfo } from "@/lib/subscription";
-import { isActive, daysLeft } from "@/lib/subscription";
+import type { SubscriptionInfo } from "@/lib/subscription/state";
+import { isActive, daysLeft } from "@/lib/subscription/state";
+import { isUnlimited } from "@/lib/subscription/pricing";
 
 interface Usage {
   shops: { current: number; max: number };
@@ -19,7 +20,7 @@ function MetricCard({
   max: number;
   icon: React.ReactNode;
 }) {
-  const unlimited = max >= 999999;
+  const unlimited = isUnlimited(max);
   const pct = unlimited ? 0 : Math.min(100, Math.round((current / max) * 100));
   const over = !unlimited && current >= max;
   const warn = !unlimited && pct >= 80;
@@ -156,8 +157,13 @@ export function BillingStatusCard({
         : sub.plan.name;
   const accent = PLAN_ACCENT[planKey] ?? PLAN_ACCENT.trial;
 
+  // A free plan keeps its old trial_ends_at (so a trial cannot be restarted);
+  // only a PAID trial has a countdown.
   const isOnTrial =
-    sub.status === "trial" && !sub.is_admin_override && sub.trial_ends_at;
+    sub.status === "trial" &&
+    !sub.is_admin_override &&
+    sub.plan.price_kes > 0 &&
+    sub.trial_ends_at;
   const trialPct = isOnTrial
     ? Math.max(0, Math.min(100, Math.round((days / 30) * 100)))
     : 0;
@@ -390,5 +396,3 @@ export function BillingStatusCard({
     </div>
   );
 }
-
-
