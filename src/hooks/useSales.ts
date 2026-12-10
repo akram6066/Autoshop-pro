@@ -7,10 +7,19 @@ import {
   useInfiniteQuery,
 } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
-import { getDb, getLocalSales, seedSales } from "@/lib/db/instance";
-import { enqueue } from "@/lib/sync/queue";
+import {
+  getDb,
+  getLocalInventoryLevels,
+  getLocalProducts,
+  getLocalSales,
+  levelRowKey,
+  seedSales,
+  type OptimisticDelta,
+} from "@/lib/db/instance";
+import { enqueue, notifyQueueChanged } from "@/lib/sync/queue";
 import { sanitizeText } from "@/lib/sanitize";
 import { getDeviceId } from "@/lib/utils";
+import type { LevelRow } from "@/hooks/useInventoryLevels";
 import type {
   CartItem,
   PaymentMethod,
@@ -333,6 +342,25 @@ export function useRecordSale() {
       deliveryFee,
       createdAt,
     }: RecordSaleInput) => {
+      if (items.length === 0) {
+        throw new Error("Add at least one item to the sale.");
+      }
+      if (amountPaid !== undefined && amountPaid < 0) {
+        throw new Error("The amount paid cannot be negative.");
+      }
+
+      // Delivery is optional: no fee means 0. When one is given it must be a
+      // finite, non-negative number (NaN would serialise to null and be refused
+      // by the server after the sale was already queued offline).
+      if (
+        deliveryFee !== undefined &&
+        (typeof deliveryFee !== "number" ||
+          !Number.isFinite(deliveryFee) ||
+          deliveryFee < 0)
+      ) {
+        throw new Error("The delivery fee must be a number of 0 or more.");
+      }
+
       const now = createdAt ?? new Date().toISOString();
       const saleId = crypto.randomUUID();
       const deviceId = getDeviceId();
@@ -369,6 +397,8 @@ export function useRecordSale() {
         shop_id: shopId,
         user_id: userId,
         total_amount: total,
+        // total_amount = items + this fee; record_sale checks that exactly.
+        delivery_fee: deliveryFee ?? 0,
         payment_method: paymentMethod,
         delivery_address: sanitizedAddress,
         customer_id: customerId ?? null,
@@ -382,6 +412,10 @@ export function useRecordSale() {
         sale_id: saleId,
         product_id: i.product.id,
         variant_id: i.variantId ?? null,
+        room_id:
+          i.roomId !== undefined
+            ? (i.roomId ?? null)
+            : (i.product.room_id ?? null),
         quantity: i.quantity,
         unit_price: i.unit_price,
         original_price: i.product.price,
@@ -393,12 +427,27 @@ export function useRecordSale() {
       let rpcError: unknown = null;
       let isNetworkError = false;
       try {
+        if (
+          typeof window !== "undefined" &&
+          localStorage.getItem("force_offline") === "true"
+        ) {
+          throw new Error("Failed to fetch");
+        }
         const { error } = await supabase.rpc("record_sale", {
           p_sale: salePayload,
           p_items: itemsPayload,
         });
         if (error) {
           rpcError = error;
+          const msg = error.message || "";
+          if (
+            (typeof navigator !== "undefined" && !navigator.onLine) ||
+            /failed to fetch|networkerror|network request failed|load failed/i.test(
+              msg,
+            )
+          ) {
+            isNetworkError = true;
+          }
         }
       } catch (err) {
         console.warn(
@@ -410,13 +459,17 @@ export function useRecordSale() {
       }
 
       const db = getDb();
+      const cachedLevels = qc.getQueryData<LevelRow[]>([
+        "inventory-levels",
+        shopId,
+      ]);
 
       if (rpcError) {
         if (!isNetworkError) {
           throw rpcError;
         }
 
-        // Offline path: write locally, enqueue for sync
+        // Offline path: write locally + deduct room/product/variant stock + enqueue atomically
         await db.transaction(
           "rw",
           [
@@ -426,8 +479,32 @@ export function useRecordSale() {
             db.sync_queue,
             db.products,
             db.product_variants,
+            db.inventory_levels,
           ],
           async () => {
+            const existingShopLevelsCount = await db.inventory_levels
+              .where("shop_id")
+              .equals(shopId)
+              .count();
+            if (
+              existingShopLevelsCount === 0 &&
+              cachedLevels &&
+              cachedLevels.length > 0
+            ) {
+              await db.inventory_levels.bulkPut(
+                cachedLevels.map((l) => ({
+                  id: levelRowKey(l.room_id, l.product_id, l.variant_id),
+                  shop_id: shopId,
+                  room_id: l.room_id,
+                  product_id: l.product_id,
+                  variant_id: l.variant_id ?? null,
+                  quantity: Math.max(0, l.quantity),
+                  min_stock: 0,
+                  updated_at: now,
+                })),
+              );
+            }
+
             await db.sales.put({
               ...salePayload,
               synced: false,
@@ -455,34 +532,93 @@ export function useRecordSale() {
 
             await db.stock_movements.bulkPut(movements);
 
-            // Decrement product and variant quantities in IndexedDB so the UI reflects the sale immediately
-            await Promise.all(
-              items.map(async (i) => {
-                await db.products
-                  .where("id")
-                  .equals(i.product.id)
-                  .modify((p) => {
-                    p.quantity = Math.max(0, p.quantity - i.quantity);
+            const appliedDeltas: OptimisticDelta[] = [];
+
+            // Sequentially decrement product, variant, and room inventory_levels
+            // so multiple cart lines for the same product across rooms never clobber.
+            for (const line of itemsPayload) {
+              const prodRow = await db.products.get(line.product_id);
+              if (prodRow) {
+                const deductedProd = Math.min(prodRow.quantity, line.quantity);
+                await db.products.update(line.product_id, {
+                  quantity: Math.max(0, prodRow.quantity - deductedProd),
+                });
+                if (deductedProd > 0) {
+                  appliedDeltas.push({
+                    kind: "product",
+                    productId: line.product_id,
+                    delta: -deductedProd,
                   });
-
-                if (i.variantId) {
-                  await db.product_variants
-                    .where("id")
-                    .equals(i.variantId)
-                    .modify((v) => {
-                      v.quantity = Math.max(0, v.quantity - i.quantity);
-                    });
                 }
-              }),
-            );
+              }
 
-            // Enqueue: sale header + items as a bundle for the record_sale RPC
-            await enqueue(shopId, "RECORD_SALE", {
-              sale: salePayload,
-              items: itemsPayload,
-            } as Record<string, unknown>);
+              if (line.variant_id) {
+                const varRow = await db.product_variants.get(line.variant_id);
+                if (varRow) {
+                  const deductedVar = Math.min(varRow.quantity, line.quantity);
+                  await db.product_variants.update(line.variant_id, {
+                    quantity: Math.max(0, varRow.quantity - deductedVar),
+                  });
+                  if (deductedVar > 0) {
+                    appliedDeltas.push({
+                      kind: "variant",
+                      variantId: line.variant_id,
+                      delta: -deductedVar,
+                    });
+                  }
+                }
+              }
+
+              if (line.room_id) {
+                const lvlKey = levelRowKey(
+                  line.room_id,
+                  line.product_id,
+                  line.variant_id,
+                );
+                const lvlRow = await db.inventory_levels.get(lvlKey);
+                if (lvlRow) {
+                  const deductedLvl = Math.min(lvlRow.quantity, line.quantity);
+                  await db.inventory_levels.put({
+                    ...lvlRow,
+                    quantity: Math.max(0, lvlRow.quantity - deductedLvl),
+                    updated_at: now,
+                  });
+                  if (deductedLvl > 0) {
+                    appliedDeltas.push({
+                      kind: "level",
+                      shopId,
+                      roomId: line.room_id,
+                      productId: line.product_id,
+                      variantId: line.variant_id,
+                      delta: -deductedLvl,
+                    });
+                  }
+                }
+              }
+            }
+
+            // Enqueue inside the same atomic Dexie transaction
+            await enqueue(
+              shopId,
+              "RECORD_SALE",
+              {
+                sale: salePayload,
+                items: itemsPayload,
+                __localDeltaApplied: true,
+                __appliedDeltas: appliedDeltas,
+              },
+              { triggerFlush: false },
+            );
           },
         );
+
+        const [nextLevels, nextProducts] = await Promise.all([
+          getLocalInventoryLevels(shopId),
+          getLocalProducts(shopId),
+        ]);
+        qc.setQueryData(["inventory-levels", shopId], nextLevels);
+        qc.setQueryData(["products", shopId], nextProducts);
+        notifyQueueChanged(shopId);
       } else {
         // Online path: persist locally and immediately decrement quantities locally to stay in sync
         await db.transaction(
@@ -493,6 +629,7 @@ export function useRecordSale() {
             db.stock_movements,
             db.products,
             db.product_variants,
+            db.inventory_levels,
           ],
           async () => {
             await db.sales.put({
@@ -522,31 +659,44 @@ export function useRecordSale() {
 
             await db.stock_movements.bulkPut(movements);
 
-            // Decrement product and variant quantities in IndexedDB so the UI reflects the sale immediately
-            await Promise.all(
-              items.map(async (i) => {
-                await db.products
-                  .where("id")
-                  .equals(i.product.id)
-                  .modify((p: Product) => {
-                    p.quantity = Math.max(0, p.quantity - i.quantity);
-                  });
+            for (const line of itemsPayload) {
+              await db.products
+                .where("id")
+                .equals(line.product_id)
+                .modify((p: Product) => {
+                  p.quantity = Math.max(0, p.quantity - line.quantity);
+                });
 
-                if (i.variantId) {
-                  await db.product_variants
-                    .where("id")
-                    .equals(i.variantId)
-                    .modify((v: ProductVariant) => {
-                      v.quantity = Math.max(0, v.quantity - i.quantity);
-                    });
+              if (line.variant_id) {
+                await db.product_variants
+                  .where("id")
+                  .equals(line.variant_id)
+                  .modify((v: ProductVariant) => {
+                    v.quantity = Math.max(0, v.quantity - line.quantity);
+                  });
+              }
+
+              if (line.room_id) {
+                const lvlKey = levelRowKey(
+                  line.room_id,
+                  line.product_id,
+                  line.variant_id,
+                );
+                const lvlRow = await db.inventory_levels.get(lvlKey);
+                if (lvlRow) {
+                  await db.inventory_levels.put({
+                    ...lvlRow,
+                    quantity: Math.max(0, lvlRow.quantity - line.quantity),
+                    updated_at: now,
+                  });
                 }
-              }),
-            );
+              }
+            }
           },
         );
       }
 
-      return { saleId, total };
+      return { saleId, total, invoice_number: invoiceNumber };
     },
     onSuccess: (_, { shopId }) => {
       qc.invalidateQueries({ queryKey: saleKeys.all(shopId) });
@@ -571,7 +721,9 @@ export function useRecordSale() {
       qc.invalidateQueries({ queryKey: ["sales-summary", shopId] });
       qc.invalidateQueries({ queryKey: ["products", shopId] });
       qc.invalidateQueries({ queryKey: ["variants", "shop", shopId] });
+      qc.invalidateQueries({ queryKey: ["dashboard-low-stock", shopId] });
       qc.invalidateQueries({ queryKey: ["customers", shopId] });
+      qc.invalidateQueries({ queryKey: ["customer-sales", shopId] });
       qc.invalidateQueries({ queryKey: ["inventory-levels", shopId] });
       qc.invalidateQueries({ queryKey: ["inventory-movements"] });
       qc.invalidateQueries({ queryKey: ["product-timeline"] });
@@ -598,6 +750,15 @@ export function useVoidSale() {
         p_shop_id: shopId,
       });
       if (error) throw error;
+
+      // Keep the offline cache in step with the server. Without this the
+      // Dexie copy stays "completed" and consumers that merge local sales
+      // (dashboard KPIs) resurrect the voided sale.
+      try {
+        await getDb().sales.update(saleId, { status: "voided" });
+      } catch {
+        // Local cache is best-effort; the server void already succeeded.
+      }
     },
     onSuccess: (_, { shopId }) => {
       // Sales history list (paginated, sales/page.tsx) — use predicate for reliable matching
@@ -620,8 +781,10 @@ export function useVoidSale() {
       });
       // Summary used by reports — voiding a sale changes revenue totals
       qc.invalidateQueries({ queryKey: ["sales-summary", shopId] });
-      // Product stock — void_sale restores quantities
+      // Product & variant stock — void_sale restores quantities
       qc.invalidateQueries({ queryKey: ["products", shopId] });
+      qc.invalidateQueries({ queryKey: ["variants", "shop", shopId] });
+      qc.invalidateQueries({ queryKey: ["dashboard-low-stock", shopId] });
       // Customer balances — void_sale restores customer balances
       qc.invalidateQueries({ queryKey: ["customers", shopId] });
       qc.invalidateQueries({ queryKey: ["inventory-levels", shopId] });

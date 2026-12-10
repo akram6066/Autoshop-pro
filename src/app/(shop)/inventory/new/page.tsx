@@ -4,7 +4,17 @@ import { useState, useEffect } from "react";
 import { useMounted } from "@/hooks/useMounted";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { useAuthStore, selectShopId } from "@/stores/authStore";
+import {
+  useAuthStore,
+  selectShopId,
+  selectPurchasingEnabled,
+} from "@/stores/authStore";
+import { useRecordReceivedPurchase } from "@/hooks/usePurchasing";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import {
+  OpeningStockSource,
+  type StockSourceMode,
+} from "./_components/OpeningStockSource";
 import {
   useCreateProduct,
   useProducts,
@@ -12,24 +22,35 @@ import {
   useUpdateProduct,
 } from "@/hooks/useProducts";
 import { useRooms, useCreateRoom } from "@/hooks/useRooms";
+import { useCanSetPrices } from "@/hooks/useCanSetPrices";
 import { useCategories } from "@/hooks/useCategories";
 import { productSchema, variantSchema } from "@/lib/validations/domain";
 import { friendlyError } from "@/lib/api/errors";
+import { settlePriceUpdate } from "@/lib/products/priceUpdateOutcome";
 import { createClient } from "@/lib/supabase/client";
 import { generateSku } from "@/lib/sku";
+import {
+  costEntryProblem,
+  parseOptionalCost,
+  saveCostsIfUnknown,
+  saveOpeningCosts,
+  type OpeningCost,
+} from "@/lib/inventory/openingCost";
 import type { Product } from "@/types/app";
 import { ProductLimitBanner } from "./_components/ProductLimitBanner";
 import { VariantTable } from "./_components/VariantTable";
 import type { VariantRow } from "./_components/VariantTable";
 import { SimpleProductFields } from "./_components/SimpleProductFields";
 import { ImportSheet } from "./_components/ImportSheet";
-import type { ImportRow, ImportMode } from "./_components/ImportSheet";
+import type { ImportRow, ImportOptions } from "./_components/ImportSheet";
 import {
   DuplicateProductModal,
   type DuplicateMatch,
 } from "./_components/DuplicateProductModal";
 import { ProductSuccessModal } from "./_components/ProductSuccessModal";
 import { CustomerDisplayModal } from "@/components/shop/CustomerDisplayModal";
+import { isUnlimited } from "@/lib/subscription/pricing";
+import { useShopLimits } from "@/hooks/useShopLimits";
 
 function newRow(): VariantRow {
   return {
@@ -39,12 +60,14 @@ function newRow(): VariantRow {
     quantity: 0,
     min_stock: 0,
     price: 0,
+    cost: "",
   };
 }
 
 export default function NewProductPage() {
   const router = useRouter();
   const shopId = useAuthStore(selectShopId);
+  const canSetPrices = useCanSetPrices();
   const { mutateAsync: createProduct, isPending: isCreatingProduct } =
     useCreateProduct();
   const { mutateAsync: restockProduct } = useRestockProduct();
@@ -75,33 +98,28 @@ export default function NewProductPage() {
   const [isRestockingDuplicate, setIsRestockingDuplicate] = useState(false);
 
   // Product limit check
-  const [productLimit, setProductLimit] = useState<{
-    max: number;
-    current: number;
-  } | null>(null);
+  const [productCount, setProductCount] = useState<number | null>(null);
 
   useEffect(() => {
     if (!shopId) return;
     const supabase = createClient();
-    Promise.all([
-      fetch("/api/subscription/status").then((r) => r.json()),
-      supabase
-        .from("products")
-        .select("id", { count: "exact", head: true })
-        .eq("shop_id", shopId)
-        .eq("is_archived", false),
-    ]).then(([subData, productsRes]) => {
-      if (!subData.error) {
-        setProductLimit({
-          max: subData.plan?.maxProductsPerShop ?? 999999,
-          current: productsRes.count ?? 0,
-        });
-      }
-    });
+    supabase
+      .from("products")
+      .select("id", { count: "exact", head: true })
+      .eq("shop_id", shopId)
+      .eq("is_archived", false)
+      .then((res) => setProductCount(res.count ?? 0));
   }, [shopId]);
 
+  // The cap comes from the shop's billing owner (not the signed-in user's own plan).
+  const { limits } = useShopLimits();
+  const productLimit =
+    limits && productCount !== null
+      ? { max: limits.maxProductsPerShop, current: productCount }
+      : null;
+
   const productLimitUnlimited = productLimit
-    ? productLimit.max >= 999999
+    ? isUnlimited(productLimit.max)
     : true;
   const productAtLimit =
     !productLimitUnlimited && productLimit
@@ -124,6 +142,19 @@ export default function NewProductPage() {
   const [quantity, setQuantity] = useState(0);
   const [minStock, setMinStock] = useState(5);
   const [price, setPrice] = useState(0);
+  // Optional cost price ("" = unknown, never zero). Owners only.
+  const [costPrice, setCostPrice] = useState("");
+  // Cost is owner-only (the database enforces it too).
+  const canSetCost = useAuthStore((s) => s.role === "owner");
+  const purchasingEnabled = useAuthStore(selectPurchasingEnabled);
+  const { isOnline } = useOnlineStatus();
+  const { mutateAsync: recordReceived } = useRecordReceivedPurchase(shopId);
+  // "Already in my shop" (just count it) vs "I just bought it" (record a received purchase).
+  const [stockMode, setStockMode] = useState<StockSourceMode>("have");
+  const [stockSupplierId, setStockSupplierId] = useState("");
+  // Ids made once per form, so a retry of the same purchase can never add stock twice.
+  const [purchaseId, setPurchaseId] = useState(() => crypto.randomUUID());
+  const [receiptId, setReceiptId] = useState(() => crypto.randomUUID());
 
   // ── Variant mode ──
   const [useVariants, setUseVariants] = useState(false);
@@ -134,6 +165,8 @@ export default function NewProductPage() {
     name: string;
     category: string;
     price: number;
+    /** Highest variant price; shown as a range when it differs from price. */
+    maxPrice?: number;
     quantity: number;
     sku: string;
     size?: string | null;
@@ -156,7 +189,11 @@ export default function NewProductPage() {
     setQuantity(0);
     setMinStock(5);
     setPrice(0);
+    setCostPrice("");
     setVariants([newRow()]);
+    setStockMode("have");
+    setPurchaseId(crypto.randomUUID());
+    setReceiptId(crypto.randomUUID());
     setSuccessProduct(null);
     setIsCustomerDisplayOpen(false);
     setError("");
@@ -165,14 +202,71 @@ export default function NewProductPage() {
   const effectiveRoomId = roomId || rooms[0]?.id || "";
   const effectiveCategory = category || categories[0]?.name || "";
   const isPending = isCreatingProduct || isRestockingDuplicate;
+  const typedQuantity = useVariants
+    ? variants.filter((v) => v.size.trim()).reduce((n, v) => n + v.quantity, 0)
+    : quantity;
+  const showStockSource = canSetCost && purchasingEnabled && typedQuantity > 0;
+  const bought = showStockSource && stockMode === "bought";
 
-  async function handleImport(
-    rows: ImportRow[],
-    options: { mode: ImportMode; updatePrice: boolean },
-  ) {
+  /** Step 2 of "I just bought it": one server call saves and receives the purchase atomically. */
+  async function recordBoughtStock(
+    roomId: string,
+    lines: { productId: string; quantity: number; cost: number | null }[],
+    ids: { purchaseId: string; receiptId: string; supplierId: string } = {
+      purchaseId,
+      receiptId,
+      supplierId: stockSupplierId,
+    },
+  ): Promise<boolean> {
+    try {
+      await recordReceived({
+        purchase: {
+          id: ids.purchaseId,
+          supplier_id: ids.supplierId,
+          purchase_date: new Date().toISOString().slice(0, 10),
+          location_id: roomId,
+          notes: "Recorded from Add product",
+        },
+        items: lines
+          .filter((l) => l.quantity > 0)
+          .map((l) =>
+            l.cost === null
+              ? {
+                  product_id: l.productId,
+                  quantity: l.quantity,
+                  cost_unknown: true,
+                }
+              : {
+                  product_id: l.productId,
+                  quantity: l.quantity,
+                  unit_cost: l.cost,
+                },
+          ),
+        receiptId: ids.receiptId,
+      });
+      return true;
+    } catch {
+      toast.error(
+        "Product added with 0 stock, but the purchase was NOT recorded. Nothing was double counted.",
+        {
+          action: {
+            label: "Retry",
+            onClick: () =>
+              void recordBoughtStock(roomId, lines, ids).then(
+                (ok) => ok && toast.success("Purchase recorded."),
+              ),
+          },
+        },
+      );
+      return false;
+    }
+  }
+
+  async function handleImport(rows: ImportRow[], options: ImportOptions) {
     if (!shopId || !effectiveRoomId) return;
     setImporting(true);
 
+    const bought = !!options.bought && canSetCost;
     const newRows = rows.filter((r) => !r.existing);
     const restockRows =
       options.mode === "restock" ? rows.filter((r) => r.existing) : [];
@@ -229,6 +323,10 @@ export default function NewProductPage() {
       return effectiveRoomId;
     };
 
+    // Price updates that were refused or failed after their restock went
+    // through: reported separately, never counted as a failed restock.
+    const priceFailures: string[] = [];
+
     const [createResults, restockResults] = await Promise.all([
       Promise.all(
         newRows.map(async (row) => {
@@ -240,7 +338,8 @@ export default function NewProductPage() {
               name: row.name.trim(),
               sku: finalSku,
               category: row.category || effectiveCategory,
-              quantity: row.quantity,
+              // "I bought this": stock arrives through the purchase below, never twice.
+              quantity: bought ? 0 : row.quantity,
               min_stock: row.min_stock,
               price: row.price,
               size: row.size.trim() || null,
@@ -253,7 +352,7 @@ export default function NewProductPage() {
           const existing = row.existing!;
           const targetRoomId = resolveRowRoomId(row);
           let res: { status: string; error?: Error } = { status: "success" };
-          if (row.quantity > 0) {
+          if (row.quantity > 0 && !bought) {
             res = await restockProduct({
               shopId,
               productId: existing.id,
@@ -264,20 +363,105 @@ export default function NewProductPage() {
             if (res.status === "error") return res;
           }
           if (
+            canSetPrices &&
             options.updatePrice &&
             row.price > 0 &&
             row.price !== existing.price
           ) {
-            res = await updateProduct({
-              shopId,
-              productId: existing.id,
-              changes: { price: row.price },
-            });
+            const priceRes = await settlePriceUpdate(() =>
+              updateProduct({
+                shopId,
+                productId: existing.id,
+                changes: { price: row.price },
+              }),
+            );
+            if (!priceRes.ok) {
+              priceFailures.push(`${existing.name}: ${priceRes.message}`);
+            }
           }
           return res;
         }),
       ),
     ]);
+
+    // ── Buying costs and the purchase (owner only) ──
+    let costWarning = "";
+    let purchaseNote = "";
+    if (canSetCost) {
+      const boughtLines: {
+        productId: string;
+        quantity: number;
+        cost: number | null;
+        roomId: string;
+      }[] = [];
+      let costFailed = 0;
+      const saveCost = async (
+        productId: string,
+        roomId: string,
+        row: ImportRow,
+        onlyIfUnknown: boolean,
+      ) => {
+        const cost = parseOptionalCost(row.cost);
+        if (cost === null) return;
+        const items = [{ productId, cost }];
+        const r = onlyIfUnknown
+          ? await saveCostsIfUnknown(shopId, roomId, items)
+          : await saveOpeningCosts(shopId, roomId, items);
+        costFailed += r.failed;
+      };
+      let anyOffline = false;
+      for (const [i, row] of newRows.entries()) {
+        const res = createResults[i];
+        if (res.status === "offline") anyOffline = true;
+        if (res.status === "error" || !res.data) continue;
+        if (bought && row.quantity > 0) {
+          boughtLines.push({
+            productId: res.data.id,
+            quantity: row.quantity,
+            cost: parseOptionalCost(row.cost),
+            roomId: resolveRowRoomId(row),
+          });
+        } else if (res.status !== "offline") {
+          await saveCost(res.data.id, resolveRowRoomId(row), row, false);
+        }
+      }
+      for (const [i, row] of restockRows.entries()) {
+        const res = restockResults[i];
+        if (res.status === "error" || !row.existing) continue;
+        if (bought && row.quantity > 0) {
+          boughtLines.push({
+            productId: row.existing.id,
+            quantity: row.quantity,
+            cost: parseOptionalCost(row.cost),
+            roomId: resolveRowRoomId(row),
+          });
+        } else if (res.status !== "offline") {
+          await saveCost(row.existing.id, resolveRowRoomId(row), row, true);
+        }
+      }
+      if (costFailed > 0)
+        costWarning = `${costFailed} buying cost${costFailed !== 1 ? "s were" : " was"} not saved. Add them from the product page.`;
+      if (bought && boughtLines.length > 0) {
+        if (anyOffline) {
+          purchaseNote =
+            "Some products were saved offline, so the purchase was NOT recorded. Record it from Purchases once online.";
+        } else {
+          const ids = {
+            purchaseId: crypto.randomUUID(),
+            receiptId: crypto.randomUUID(),
+            supplierId: options.bought!.supplierId,
+          };
+          const ok = await recordBoughtStock(
+            boughtLines[0].roomId,
+            boughtLines.map(({ roomId: _r, ...l }) => l),
+            ids,
+          );
+          purchaseNote = ok
+            ? `Purchase recorded for ${boughtLines.length} product${boughtLines.length !== 1 ? "s" : ""} (stock, cost and what you owe the supplier).`
+            : "The purchase was NOT recorded (see the message above).";
+        }
+      }
+    }
 
     const createdCount = createResults.filter(
       (r) => r.status !== "error",
@@ -301,6 +485,13 @@ export default function NewProductPage() {
         `${restockedCount} of ${restockRows.length} existing product${restockRows.length !== 1 ? "s" : ""} restocked`,
       );
     }
+    if (priceFailures.length > 0) {
+      parts.push(
+        `${priceFailures.length} price update${priceFailures.length !== 1 ? "s" : ""} failed (stock was still added)`,
+      );
+    }
+    if (purchaseNote) parts.push(purchaseNote);
+    if (costWarning) parts.push(costWarning);
     const summary = parts.join(" · ") || "Nothing to import.";
 
     if (firstFailure?.status === "error") {
@@ -309,6 +500,14 @@ export default function NewProductPage() {
           firstFailure.error,
           "Some products could not be saved.",
         )}`,
+      );
+    } else if (
+      priceFailures.length > 0 ||
+      costWarning ||
+      purchaseNote.includes("NOT")
+    ) {
+      toast.warning(
+        `${summary}${priceFailures[0] ? `. ${priceFailures[0]}` : ""}`,
       );
     } else {
       toast.success(`${summary}.`);
@@ -341,6 +540,8 @@ export default function NewProductPage() {
   }) {
     if (!shopId || !duplicateProduct) return;
     setIsRestockingDuplicate(true);
+    let priceOutcome: Awaited<ReturnType<typeof settlePriceUpdate>> | null =
+      null;
     try {
       if (quantity > 0) {
         const restockRes = await restockProduct({
@@ -359,19 +560,41 @@ export default function NewProductPage() {
         }
       }
 
-      if (shouldUpdatePrice && price > 0 && price !== duplicateProduct.price) {
-        await updateProduct({
-          shopId,
-          productId: duplicateProduct.id,
-          changes: { price },
-        });
+      if (
+        canSetPrices &&
+        shouldUpdatePrice &&
+        price > 0 &&
+        price !== duplicateProduct.price
+      ) {
+        priceOutcome = await settlePriceUpdate(() =>
+          updateProduct({
+            shopId,
+            productId: duplicateProduct.id,
+            changes: { price },
+          }),
+        );
       }
 
-      toast.success(
-        `Successfully restocked "${duplicateProduct.name}" (+${quantity} units). New stock: ${
-          duplicateProduct.quantity + quantity
-        }.`,
-      );
+      if (canSetCost) {
+        await costsForRestock(effectiveRoomId, [
+          {
+            productId: duplicateProduct.id,
+            cost: parseOptionalCost(costPrice),
+          },
+        ]);
+      }
+
+      const restockedMsg = `Successfully restocked "${duplicateProduct.name}" (+${quantity} units). New stock: ${
+        duplicateProduct.quantity + quantity
+      }.`;
+      if (priceOutcome && !priceOutcome.ok) {
+        // The stock was added; only the price change failed. Say so.
+        toast.warning(
+          `${restockedMsg} The price was NOT updated: ${priceOutcome.message}`,
+        );
+      } else {
+        toast.success(restockedMsg);
+      }
       setIsDuplicateModalOpen(false);
       router.push("/inventory");
     } catch (err) {
@@ -387,21 +610,27 @@ export default function NewProductPage() {
     setIsRestockingDuplicate(true);
     try {
       // Run restocks and new variant creations concurrently in parallel
-      await Promise.all([
+      const results = await Promise.all([
         ...duplicateMatches
           .filter((m) => m.enteredQuantity > 0)
-          .map((m) =>
-            restockProduct({
+          .map(async (m) => {
+            const r = await restockProduct({
               shopId,
               productId: m.existingProduct.id,
               quantityAdded: m.enteredQuantity,
               locationId: effectiveRoomId,
               reason: "restock",
-            }),
-          ),
-        ...newVariantsQueue.map((v) => {
+            });
+            return {
+              kind: "restock" as const,
+              id: m.existingProduct.id,
+              cost: m.enteredCost ?? null,
+              ok: r.status !== "error",
+            };
+          }),
+        ...newVariantsQueue.map(async (v) => {
           const finalSku = v.sku.trim() || generateSku(name, v.size);
-          return createProduct({
+          const r = await createProduct({
             shopId,
             data: {
               room_id: effectiveRoomId,
@@ -414,8 +643,30 @@ export default function NewProductPage() {
               size: v.size.trim() || null,
             },
           });
+          return {
+            kind: "create" as const,
+            id: r.status !== "error" ? r.data?.id : undefined,
+            cost: parseOptionalCost(v.cost),
+            ok: r.status !== "error",
+          };
         }),
       ]);
+
+      if (canSetCost) {
+        // Existing sizes: only if no cost is known. Brand-new sizes: plain opening cost.
+        await costsForRestock(
+          effectiveRoomId,
+          results
+            .filter((r) => r.kind === "restock" && r.ok && r.id)
+            .map((r) => ({ productId: r.id as string, cost: r.cost })),
+        );
+        await warnIfCostsNotSaved(
+          effectiveRoomId,
+          results
+            .filter((r) => r.kind === "create" && r.ok && r.id)
+            .map((r) => ({ productId: r.id as string, cost: r.cost })),
+        );
+      }
 
       toast.success(
         `Successfully restocked ${duplicateMatches.length} existing size(s)${
@@ -433,9 +684,68 @@ export default function NewProductPage() {
     }
   }
 
+  /** Saves typed cost prices; the product is already saved, so only warn on failure. */
+  async function warnIfCostsNotSaved(roomId: string, items: OpeningCost[]) {
+    if (!shopId || !items.some((i) => i.cost !== null)) return;
+    const { failed } = await saveOpeningCosts(shopId, roomId, items);
+    if (failed > 0) {
+      toast.warning(
+        "The product was saved, but its cost price was not (you may be offline). You can add the cost later.",
+      );
+    }
+  }
+
+  /** Duplicate restock: record a typed cost only where none is known; say what happened. */
+  async function costsForRestock(roomId: string, items: OpeningCost[]) {
+    if (!shopId || !items.some((i) => i.cost !== null)) return;
+    const { saved, kept, failed } = await saveCostsIfUnknown(
+      shopId,
+      roomId,
+      items,
+    );
+    if (failed > 0) {
+      toast.warning(
+        "The stock was added, but the cost price you entered was NOT saved. Add it from the product page.",
+      );
+    } else if (kept > 0) {
+      toast.info(
+        `${kept} product(s) already had a cost price, so the cost you typed was not applied (existing costs are never overwritten here).${saved > 0 ? ` ${saved} new cost(s) saved.` : ""}`,
+      );
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!shopId || !effectiveCategory) return;
+
+    if (canSetCost) {
+      // A typed cost is never silently dropped: refuse an unusable one.
+      const typed = useVariants
+        ? variants.filter((v) => v.size.trim()).map((v) => v.cost)
+        : [costPrice];
+      for (const raw of typed) {
+        const problem = costEntryProblem(raw);
+        if (problem) {
+          setError(problem);
+          return;
+        }
+      }
+    }
+
+    if (bought) {
+      if (!stockSupplierId) {
+        setError(
+          "Choose the supplier you bought this from, or pick “Already in my shop”.",
+        );
+        return;
+      }
+      if (!isOnline) {
+        setError(
+          "You are offline. Recording a purchase needs internet. Connect, or pick “Already in my shop”.",
+        );
+        return;
+      }
+    }
 
     let targetRoomId = effectiveRoomId;
     if (roomId === "__new__") {
@@ -491,10 +801,6 @@ export default function NewProductPage() {
         }
       }
     } else {
-      if (!size.trim()) {
-        setError("Size is required.");
-        return;
-      }
       const existingSkusInRoom = new Set(
         activeExistingProducts
           .filter((p) => (p.room_id || "") === targetRoomId)
@@ -555,6 +861,7 @@ export default function NewProductPage() {
             existingProduct: exactExisting,
             enteredQuantity: v.quantity,
             enteredPrice: v.price,
+            enteredCost: canSetCost ? parseOptionalCost(v.cost) : null,
             size: v.size,
             sku: userEnteredSku || exactExisting.sku,
           });
@@ -604,6 +911,12 @@ export default function NewProductPage() {
       const roomName = roomObj?.name || newRoomName.trim() || "Main Floor";
 
       const createdItems: Product[] = [];
+      const openingCosts: OpeningCost[] = [];
+      const boughtLines: {
+        productId: string;
+        quantity: number;
+        cost: number | null;
+      }[] = [];
       let hasOffline = false;
 
       await Promise.all(
@@ -616,7 +929,7 @@ export default function NewProductPage() {
               name: name.trim(),
               sku: finalSku,
               category: effectiveCategory,
-              quantity: v.quantity,
+              quantity: bought ? 0 : v.quantity,
               min_stock: v.min_stock,
               price: v.price,
               size: v.size.trim() || null,
@@ -626,10 +939,34 @@ export default function NewProductPage() {
           if (result.status === "offline") hasOffline = true;
           if (result.status !== "error" && result.data) {
             createdItems.push(result.data);
+            if (bought) {
+              boughtLines.push({
+                productId: result.data.id,
+                quantity: v.quantity,
+                cost: parseOptionalCost(v.cost),
+              });
+            } else if (canSetCost) {
+              openingCosts.push({
+                productId: result.data.id,
+                cost: parseOptionalCost(v.cost),
+              });
+            }
           }
           return result;
         }),
       );
+      await warnIfCostsNotSaved(targetRoomId, openingCosts);
+      if (bought && boughtLines.length > 0) {
+        if (hasOffline) {
+          toast.error(
+            "Products were saved offline, so the purchase was not recorded. Record it from Purchases once online.",
+          );
+        } else if (await recordBoughtStock(targetRoomId, boughtLines)) {
+          toast.success(
+            "Purchase recorded: stock, cost and what you owe the supplier are updated.",
+          );
+        }
+      }
 
       const totalQuantity = newItems.reduce((sum, v) => sum + v.quantity, 0);
       const minPrice = Math.min(...newItems.map((v) => v.price));
@@ -646,6 +983,7 @@ export default function NewProductPage() {
         name: name.trim(),
         category: effectiveCategory,
         price: minPrice,
+        maxPrice: Math.max(...createdItems.map((c) => c.price), minPrice),
         quantity: totalQuantity,
         sku: createdItems[0]?.sku || "",
         roomName,
@@ -712,7 +1050,7 @@ export default function NewProductPage() {
         name: name.trim(),
         sku: effectiveSku,
         category: effectiveCategory,
-        quantity: quantity,
+        quantity: bought ? 0 : quantity,
         min_stock: minStock,
         price: price,
         size: size.trim() || null,
@@ -765,6 +1103,30 @@ export default function NewProductPage() {
 
     const roomObj = rooms.find((r) => r.id === targetRoomId);
     const roomName = roomObj?.name || newRoomName.trim() || "Main Floor";
+
+    if (bought && result.data) {
+      if (result.status === "offline") {
+        toast.error(
+          "Product saved offline, so the purchase was not recorded. Record it from Purchases once online.",
+        );
+      } else if (
+        await recordBoughtStock(targetRoomId, [
+          {
+            productId: result.data.id,
+            quantity,
+            cost: parseOptionalCost(costPrice),
+          },
+        ])
+      ) {
+        toast.success(
+          "Purchase recorded: stock, cost and what you owe the supplier are updated.",
+        );
+      }
+    } else if (canSetCost && result.data) {
+      await warnIfCostsNotSaved(targetRoomId, [
+        { productId: result.data.id, cost: parseOptionalCost(costPrice) },
+      ]);
+    }
 
     if (result.status === "offline") {
       toast.warning("Saved offline — will sync when reconnected.");
@@ -831,7 +1193,7 @@ export default function NewProductPage() {
               : "border-transparent text-[var(--color-ink-tertiary)] hover:text-[var(--color-ink-primary)]"
           }`}
         >
-          Import Excel / CSV
+          Import / Bulk (Excel, CSV, XLSX)
         </button>
       </div>
 
@@ -845,7 +1207,7 @@ export default function NewProductPage() {
           onCancel={() => setTab("single")}
         />
       ) : (
-        <div className="card p-6 max-w-3xl">
+        <div className="card p-4 sm:p-6 max-w-3xl">
           <form onSubmit={handleSubmit} className="space-y-6">
             {/* Product info header */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -964,6 +1326,7 @@ export default function NewProductPage() {
                 productName={name}
                 category={effectiveCategory}
                 existingSkus={activeExistingProducts.map((p) => p.sku)}
+                canSetCost={canSetCost}
                 onAddRow={addVariantRow}
                 onRemoveRow={removeVariantRow}
                 onUpdateRow={updateVariantRow}
@@ -975,6 +1338,9 @@ export default function NewProductPage() {
                 quantity={quantity}
                 minStock={minStock}
                 price={price}
+                costPrice={costPrice}
+                canSetCost={canSetCost}
+                onCostPriceChange={setCostPrice}
                 useVariants={useVariants}
                 productName={name}
                 category={effectiveCategory}
@@ -984,6 +1350,17 @@ export default function NewProductPage() {
                 onQuantityChange={setQuantity}
                 onMinStockChange={setMinStock}
                 onPriceChange={setPrice}
+              />
+            )}
+
+            {showStockSource && (
+              <OpeningStockSource
+                shopId={shopId}
+                mode={stockMode}
+                onModeChange={setStockMode}
+                supplierId={stockSupplierId}
+                onSupplierChange={setStockSupplierId}
+                isOnline={isOnline}
               />
             )}
 
@@ -1018,13 +1395,12 @@ export default function NewProductPage() {
             <div className="flex gap-3 pt-2">
               <button
                 type="submit"
-                className="btn btn-primary"
+                className="btn btn-primary flex-1 sm:flex-none"
                 disabled={
                   !mounted ||
                   isPending ||
                   productAtLimit ||
                   !name.trim() ||
-                  (!useVariants && !size.trim()) ||
                   !effectiveRoomId ||
                   !effectiveCategory
                 }
@@ -1034,7 +1410,7 @@ export default function NewProductPage() {
               <button
                 type="button"
                 onClick={() => router.back()}
-                className="btn btn-secondary"
+                className="btn btn-secondary flex-1 sm:flex-none"
               >
                 Cancel
               </button>

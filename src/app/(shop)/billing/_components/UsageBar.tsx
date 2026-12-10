@@ -1,3 +1,5 @@
+import { isUnlimited } from "@/lib/subscription/pricing";
+
 export function UsageBar({
   label,
   current,
@@ -7,8 +9,9 @@ export function UsageBar({
   current: number;
   max: number;
 }) {
-  const pct =
-    max >= 999999 ? 0 : Math.min(100, Math.round((current / max) * 100));
+  const pct = isUnlimited(max)
+    ? 0
+    : Math.min(100, Math.round((current / max) * 100));
   const over = current >= max;
   const warn = pct >= 80;
   const color = over
@@ -42,10 +45,10 @@ export function UsageBar({
             color: over ? "var(--color-danger)" : "var(--color-ink-tertiary)",
           }}
         >
-          {max >= 999999 ? `${current} / ∞` : `${current} / ${max}`}
+          {isUnlimited(max) ? `${current} / ∞` : `${current} / ${max}`}
         </span>
       </div>
-      {max < 999999 && (
+      {!isUnlimited(max) && (
         <div
           style={{
             height: 6,
@@ -68,5 +71,3 @@ export function UsageBar({
     </div>
   );
 }
-
-

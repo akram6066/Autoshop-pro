@@ -77,7 +77,7 @@ export function GrantFreeModal({
               <strong style={{ color: "var(--color-ink-secondary)" }}>
                 {userName}
               </strong>{" "}
-              gets unlimited Pro access, no payment needed.
+              gets free access at the Business plan limits, no payment needed.
             </p>
           </div>
         </div>

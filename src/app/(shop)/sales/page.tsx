@@ -4,12 +4,16 @@ import { useState } from "react";
 import dynamic from "next/dynamic";
 import { useQuery } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
-import { useAuthStore, selectShopId, selectIsOwner } from "@/stores/authStore";
+import { useAuthStore, selectShopId } from "@/stores/authStore";
+import { useCan } from "@/hooks/useCan";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import type { PaymentMethod, Sale } from "@/types/app";
 import type { SaleSummary } from "./_components/SaleDetailModal";
 import { PaymentBadge } from "./_components/PaymentBadge";
+import { SearchBar } from "@/components/ui/SearchBar";
+import { useDebounce } from "@/hooks/useDebounce";
 import { getDb, getLocalSales } from "@/lib/db/instance";
+import { filterLocalSalesBySearch } from "@/lib/sales/salesSearch";
 
 // Only loaded when the user clicks a sale row — keep it out of the initial bundle.
 const SaleDetailModal = dynamic(
@@ -46,6 +50,7 @@ async function fetchLocalSales(
   page: number,
   p_start_date?: string,
   p_end_date?: string,
+  p_search?: string,
 ): Promise<{
   rows: SaleRow[];
   count: number;
@@ -60,6 +65,9 @@ async function fetchLocalSales(
   if (p_end_date) {
     filtered = filtered.filter((s) => s.created_at <= p_end_date);
   }
+  if (p_search) {
+    filtered = await filterLocalSalesBySearch(filtered, p_search);
+  }
 
   const offset = page * PAGE_SIZE;
   const paginated = filtered.slice(offset, offset + PAGE_SIZE);
@@ -73,10 +81,11 @@ async function fetchLocalSales(
       payment_method: s.payment_method as PaymentMethod,
       created_at: s.created_at,
       staff_name: currentProfile?.full_name || "Offline Sale",
-      total_count: sales.length,
+      total_count: filtered.length,
       status: (s as Sale & { status?: string }).status ?? "completed",
       amount_paid: s.amount_paid,
       delivery_address: s.delivery_address,
+      invoice_number: s.invoice_number ?? null,
     })),
     count: filtered.length,
   };
@@ -86,9 +95,14 @@ async function fetchLocalSales(
 
 export default function SalesPage() {
   const shopId = useAuthStore(selectShopId);
-  const isOwner = useAuthStore(selectIsOwner);
+  const canVoid = useCan("void_sales");
+  const canReturn = useCan("process_returns");
   const [page, setPage] = useState(0);
   const [selectedSale, setSelectedSale] = useState<SaleSummary | null>(null);
+
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounce(search, 300);
+  const normalizedSearch = debouncedSearch.trim();
 
   const [dateFilter, setDateFilter] = useState<DateFilter>("all");
   const [customDates, setCustomDates] = useState({ start: "", end: "" });
@@ -101,6 +115,7 @@ export default function SalesPage() {
       dateFilter,
       customDates.start,
       customDates.end,
+      normalizedSearch,
     ],
     queryFn: async () => {
       if (!shopId) return { rows: [] as SaleRow[], count: 0 };
@@ -162,8 +177,8 @@ export default function SalesPage() {
             p_limit: PAGE_SIZE,
             ...(p_start_date && { p_start_date }),
             ...(p_end_date && { p_end_date }),
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          } as any,
+            ...(normalizedSearch && { p_search: normalizedSearch }),
+          },
         );
 
         if (error) throw error;
@@ -175,11 +190,15 @@ export default function SalesPage() {
           .filter((s) => !s.synced)
           .toArray();
 
-        const localSales = localSalesRaw.filter((s) => {
+        const dateFilteredLocal = localSalesRaw.filter((s) => {
           if (p_start_date && s.created_at < p_start_date) return false;
           if (p_end_date && s.created_at > p_end_date) return false;
           return true;
         });
+
+        const localSales = normalizedSearch
+          ? await filterLocalSalesBySearch(dateFilteredLocal, normalizedSearch)
+          : dateFilteredLocal;
 
         const currentProfile = useAuthStore.getState().profile;
 
@@ -193,6 +212,7 @@ export default function SalesPage() {
           status: "pending",
           amount_paid: s.amount_paid,
           delivery_address: s.delivery_address,
+          invoice_number: s.invoice_number ?? null,
         }));
 
         // Sort unsynced rows newest first
@@ -225,7 +245,13 @@ export default function SalesPage() {
           "[SalesPage] Supabase fetch failed, using IndexedDB:",
           err,
         );
-        return fetchLocalSales(shopId, page, p_start_date, p_end_date);
+        return fetchLocalSales(
+          shopId,
+          page,
+          p_start_date,
+          p_end_date,
+          normalizedSearch || undefined,
+        );
       }
     },
     enabled: !!shopId,
@@ -235,12 +261,13 @@ export default function SalesPage() {
   const rows = data?.rows ?? [];
   const total = data?.count ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const hasActiveFilter = Boolean(normalizedSearch || dateFilter !== "all");
 
   return (
     <div>
       {/* Header */}
       <div className="flex flex-col gap-4 mb-6">
-        <div className="flex items-start justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h1
               className="text-2xl font-semibold mb-1"
@@ -252,8 +279,24 @@ export default function SalesPage() {
               className="text-sm"
               style={{ color: "var(--color-ink-tertiary)" }}
             >
-              {total} total transactions
+              {total}{" "}
+              {hasActiveFilter
+                ? total === 1
+                  ? "matching transaction"
+                  : "matching transactions"
+                : "total transactions"}
             </p>
+          </div>
+
+          <div className="w-full sm:w-80">
+            <SearchBar
+              value={search}
+              onChange={(value) => {
+                setSearch(value);
+                setPage(0);
+              }}
+              placeholder="Search by invoice #, SKU, or size..."
+            />
           </div>
         </div>
 
@@ -353,11 +396,27 @@ export default function SalesPage() {
             className="text-lg mb-1"
             style={{ color: "var(--color-ink-secondary)" }}
           >
-            No sales yet
+            {hasActiveFilter ? "No matching sales" : "No sales yet"}
           </p>
           <p className="text-sm" style={{ color: "var(--color-ink-tertiary)" }}>
-            Sales will appear here after you record them in POS.
+            {hasActiveFilter
+              ? "Try a different invoice #, SKU, size, or date range."
+              : "Sales will appear here after you record them in POS."}
           </p>
+          {hasActiveFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setDateFilter("all");
+                setCustomDates({ start: "", end: "" });
+                setPage(0);
+              }}
+              className="btn btn-secondary btn-sm mt-4"
+            >
+              Clear filters
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -575,7 +634,8 @@ export default function SalesPage() {
         <SaleDetailModal
           sale={selectedSale}
           shopId={shopId ?? ""}
-          isOwner={isOwner}
+          canVoid={canVoid}
+          canReturn={canReturn}
           onClose={() => setSelectedSale(null)}
           onVoided={() => setSelectedSale(null)}
         />

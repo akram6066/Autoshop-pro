@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { sanitizeText } from "@/lib/sanitize";
+import { pgUuid } from "./uuid";
 
 // ─── Primitives ───────────────────────────────────────────────────────────────
 
@@ -108,6 +109,32 @@ export const paymentSchema = z.object({
   note: optStr(500, "Note"),
 });
 
+export const customerReturnSchema = z.object({
+  product_id: pgUuid("Invalid product ID"),
+  variant_id: pgUuid()
+    .nullish()
+    .transform((v) => v ?? null),
+  room_id: pgUuid()
+    .nullish()
+    .transform((v) => v ?? null),
+  quantity: z
+    .number()
+    .int("Must be a whole number")
+    .positive("Return quantity must be greater than 0")
+    .max(100_000, "Quantity is too large"),
+  unit_price: safeMoney,
+  refund_amount: safeMoney.optional(),
+  refund_method: z.enum(["credit", "cash", "mpesa", "other"]).default("credit"),
+  reason: optStr(500, "Reason"),
+  // Refunds must reference the sale line being returned (enforced server-side
+  // by process_customer_return since 20261107200000).
+  sale_id: pgUuid("Select the sale being returned"),
+  sale_item_id: pgUuid("Select the item being returned"),
+  customer_id: pgUuid()
+    .nullish()
+    .transform((v) => v ?? null),
+});
+
 // ─── Inferred types ───────────────────────────────────────────────────────────
 
 export type ProductInput = z.infer<typeof productSchema>;
@@ -118,6 +145,7 @@ export type VariantInput = z.infer<typeof variantSchema>;
 export type CategoryInput = z.infer<typeof categorySchema>;
 export type RoomInput = z.infer<typeof roomSchema>;
 export type PaymentInput = z.infer<typeof paymentSchema>;
+export type CustomerReturnSchemaInput = z.infer<typeof customerReturnSchema>;
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
 

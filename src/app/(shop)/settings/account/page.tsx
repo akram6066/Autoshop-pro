@@ -2,99 +2,17 @@
 
 import { useCallback, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import {
-  useAuthStore,
-  selectUser,
-  selectProfile,
-  selectShops,
-} from "@/stores/authStore";
+import { useAuthStore, selectShops } from "@/stores/authStore";
 import { Section } from "../_components/Section";
-import { friendlyError } from "@/lib/api/errors";
+import { ProfileForm } from "../../profile/_components/ProfileForm";
+import { SecurityForm } from "../../profile/_components/SecurityForm";
 
 export default function AccountPage() {
   const supabase = createClient();
-  const user = useAuthStore(selectUser);
-  const profile = useAuthStore(selectProfile);
   const shops = useAuthStore(selectShops);
-  const setProfile = useAuthStore((s) => s.setProfile);
 
   // Shops this user owns (could be multiple)
   const ownedShops = shops.filter((s) => s.role === "owner");
-
-  // ── Profile ───────────────────────────────────────────────────────────────
-  const [fullName, setFullName] = useState(profile?.full_name ?? "");
-  const [profileSaving, setProfileSaving] = useState(false);
-  const [profileMsg, setProfileMsg] = useState<{
-    text: string;
-    ok: boolean;
-  } | null>(null);
-
-  async function handleProfileSave(e: React.FormEvent) {
-    e.preventDefault();
-    if (!user || !fullName.trim()) return;
-    setProfileSaving(true);
-    setProfileMsg(null);
-    try {
-      const { error } = await supabase
-        .from("profiles")
-        .update({ full_name: fullName.trim() })
-        .eq("id", user.id);
-      if (error) throw error;
-      if (profile) setProfile({ ...profile, full_name: fullName.trim() });
-      setProfileMsg({ text: "Saved!", ok: true });
-      setTimeout(() => setProfileMsg(null), 2500);
-    } catch (err: unknown) {
-      setProfileMsg({
-        text: friendlyError(err, "Failed to save."),
-        ok: false,
-      });
-    } finally {
-      setProfileSaving(false);
-    }
-  }
-
-  // ── Password ──────────────────────────────────────────────────────────────
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [passwordSaving, setPasswordSaving] = useState(false);
-  const [passwordMsg, setPasswordMsg] = useState<{
-    text: string;
-    ok: boolean;
-  } | null>(null);
-
-  async function handlePasswordChange(e: React.FormEvent) {
-    e.preventDefault();
-    if (newPassword.length < 8) {
-      setPasswordMsg({
-        text: "Password must be at least 8 characters.",
-        ok: false,
-      });
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPasswordMsg({ text: "Passwords do not match.", ok: false });
-      return;
-    }
-    setPasswordSaving(true);
-    setPasswordMsg(null);
-    try {
-      const { error } = await supabase.auth.updateUser({
-        password: newPassword,
-      });
-      if (error) throw error;
-      setNewPassword("");
-      setConfirmPassword("");
-      setPasswordMsg({ text: "Password updated successfully.", ok: true });
-      setTimeout(() => setPasswordMsg(null), 3000);
-    } catch (err: unknown) {
-      setPasswordMsg({
-        text: friendlyError(err, "Failed to update password."),
-        ok: false,
-      });
-    } finally {
-      setPasswordSaving(false);
-    }
-  }
 
   // ── Delete account ────────────────────────────────────────────────────────
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -124,134 +42,15 @@ export default function AccountPage() {
 
   return (
     <>
-      {/* ── Profile + Security side-by-side on large screens ──────────── */}
+      {/* Same forms as /profile so both pages behave identically */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        {/* ── Profile ─────────────────────────────────────────────────────── */}
         <Section title="Profile">
-          <form onSubmit={handleProfileSave} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium mb-1.5">
-                Full name
-              </label>
-              <input
-                className="input"
-                value={fullName}
-                onChange={(e) => {
-                  setFullName(e.target.value);
-                  setProfileMsg(null);
-                }}
-                placeholder="Your full name"
-                maxLength={100}
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1.5">Email</label>
-              <input
-                className="input"
-                value={user?.email ?? ""}
-                disabled
-                style={{ opacity: 0.55, cursor: "not-allowed" }}
-              />
-              <p
-                className="text-xs mt-1.5"
-                style={{ color: "var(--color-ink-tertiary)" }}
-              >
-                Email address cannot be changed.
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                type="submit"
-                className="btn btn-primary btn-sm"
-                disabled={profileSaving || !fullName.trim()}
-              >
-                {profileSaving ? "Saving…" : "Save changes"}
-              </button>
-              {profileMsg && (
-                <span
-                  className="text-sm"
-                  style={{
-                    color: profileMsg.ok
-                      ? "var(--color-success)"
-                      : "var(--color-danger)",
-                  }}
-                >
-                  {profileMsg.text}
-                </span>
-              )}
-            </div>
-          </form>
+          <ProfileForm />
         </Section>
-
-        {/* ── Security ────────────────────────────────────────────────────── */}
         <Section title="Security">
-          <p
-            className="text-sm mb-4"
-            style={{ color: "var(--color-ink-tertiary)" }}
-          >
-            Change your login password. Choose something strong with at least 8
-            characters.
-          </p>
-          <form onSubmit={handlePasswordChange} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium mb-1.5">
-                New password
-              </label>
-              <input
-                className="input"
-                type="password"
-                placeholder="Min. 8 characters"
-                value={newPassword}
-                onChange={(e) => {
-                  setNewPassword(e.target.value);
-                  setPasswordMsg(null);
-                }}
-                minLength={8}
-                autoComplete="new-password"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1.5">
-                Confirm new password
-              </label>
-              <input
-                className="input"
-                type="password"
-                placeholder="Repeat the new password"
-                value={confirmPassword}
-                onChange={(e) => {
-                  setConfirmPassword(e.target.value);
-                  setPasswordMsg(null);
-                }}
-                autoComplete="new-password"
-              />
-            </div>
-
-            {passwordMsg && (
-              <p
-                className="text-sm"
-                style={{
-                  color: passwordMsg.ok
-                    ? "var(--color-success)"
-                    : "var(--color-danger)",
-                }}
-              >
-                {passwordMsg.text}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              className="btn btn-primary btn-sm"
-              disabled={passwordSaving || !newPassword || !confirmPassword}
-            >
-              {passwordSaving ? "Updating…" : "Update password"}
-            </button>
-          </form>
+          <SecurityForm />
         </Section>
       </div>
-      {/* end 2-col grid */}
 
       {/* ── Danger zone — full width ─────────────────────────────────── */}
       <Section title="Danger zone" danger>

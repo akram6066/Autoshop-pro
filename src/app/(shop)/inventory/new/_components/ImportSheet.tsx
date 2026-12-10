@@ -2,6 +2,15 @@
 
 import { useState, useRef, useMemo } from "react";
 import { generateSku } from "@/lib/sku";
+import { useCanSetPrices } from "@/hooks/useCanSetPrices";
+import { useCan } from "@/hooks/useCan";
+import {
+  useAuthStore,
+  selectShopId,
+  selectPurchasingEnabled,
+} from "@/stores/authStore";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { OpeningStockSource, type StockSourceMode } from "./OpeningStockSource";
 import {
   FIELD_LABEL,
   NUM_FIELDS,
@@ -27,16 +36,23 @@ import { ImportRestockModal, type ImportMode } from "./ImportRestockModal";
 export type { ImportRow } from "@/lib/import/inventorySheet";
 export type { ImportMode } from "./ImportRestockModal";
 
+/** A purchase can hold at most 200 lines (server rule), so a "bought" import is capped the same. */
+export const MAX_BOUGHT_LINES = 200;
+
+export interface ImportOptions {
+  mode: ImportMode;
+  updatePrice: boolean;
+  /** Set when the owner said "I bought this from a supplier": stock is recorded as one received purchase. */
+  bought?: { supplierId: string };
+}
+
 interface Props {
   defaultCategory: string;
   existingCategories: string[];
   rooms: RoomRef[];
   /** Products already in the shop — used to offer a restock instead of a duplicate. */
   existingProducts: ExistingProduct[];
-  onImport: (
-    rows: ImportRow[],
-    options: { mode: ImportMode; updatePrice: boolean },
-  ) => void;
+  onImport: (rows: ImportRow[], options: ImportOptions) => void;
   onCancel: () => void;
 }
 
@@ -68,6 +84,23 @@ function downloadTemplate() {
   a.click();
 }
 
+async function downloadExcelTemplate() {
+  try {
+    const { generateExcelTemplate } =
+      await import("@/lib/import/inventorySheet");
+    const bytes = await generateExcelTemplate();
+    const blob = new Blob([bytes.buffer as ArrayBuffer], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "inventory-template.xlsx";
+    a.click();
+  } catch {
+    downloadTemplate();
+  }
+}
+
 // ── Numeric preview cell ─────────────────────────────────────────────────────
 
 const AMBER_BORDER = "#fbbf24";
@@ -78,11 +111,13 @@ function NumCell({
   row,
   width,
   onChange,
+  disabled = false,
 }: {
   field: NumField;
   row: ImportRow;
   width: number;
   onChange: (value: number) => void;
+  disabled?: boolean;
 }) {
   const invalidText = row.invalidFields?.[field];
   const isInvalid = invalidText !== undefined;
@@ -102,7 +137,8 @@ function NumCell({
       type="number"
       min={0}
       step={isIntegerField(field) ? 1 : "any"}
-      title={title}
+      title={disabled ? "Only owners set prices" : title}
+      disabled={disabled}
       aria-label={FIELD_LABEL[field]}
       aria-invalid={isInvalid || undefined}
       value={isInvalid ? "" : row[field]}
@@ -145,8 +181,19 @@ export function ImportSheet({
   // rows are derived from all of them — so edits can't be lost on re-render.
   const [result, setResult] = useState<ParseResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const [fileError, setFileError] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const canSetPrices = useCanSetPrices();
+  const shopId = useAuthStore(selectShopId);
+  const isOwner = useCan("manage_purchases");
+  const purchasingEnabled = useAuthStore(selectPurchasingEnabled);
+  const { isOnline } = useOnlineStatus();
+  // Buying cost and "I bought this" only exist for owners with purchasing on.
+  const showCost = isOwner && purchasingEnabled;
+  const [stockMode, setStockMode] = useState<StockSourceMode>("have");
+  const [stockSupplierId, setStockSupplierId] = useState("");
+  const [importProblem, setImportProblem] = useState("");
 
   const [overrides, setOverrides] = useState<ColumnOverrides>({});
   const [edits, setEdits] = useState<Record<string, RowEdit>>({});
@@ -171,7 +218,11 @@ export function ImportSheet({
           overrides,
           defaultCategory,
           i,
-          edits[`import-${i}`],
+          // Staff: the sheet's price is ignored (confirmed 0), so an empty or
+          // unreadable price cell can't block a row they are unable to edit.
+          canSetPrices
+            ? edits[`import-${i}`]
+            : { ...edits[`import-${i}`], price: 0 },
           ctx,
         ),
       );
@@ -186,6 +237,7 @@ export function ImportSheet({
     rooms,
     defaultRoomId,
     existingProducts,
+    canSetPrices,
   ]);
 
   function resetAll() {
@@ -197,16 +249,14 @@ export function ImportSheet({
     if (fileRef.current) fileRef.current.value = "";
   }
 
-  async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function processFile(file: File) {
     setLoading(true);
     resetAll();
     try {
       const parsed = await parseFile(file);
       if (parsed.rawData.length === 0) {
         setFileError(
-          "No data found. Make sure your file has Name and Size columns.",
+          "No data found. Make sure your file has Name and Size columns with product rows.",
         );
       } else {
         setResult(parsed);
@@ -215,11 +265,17 @@ export function ImportSheet({
       setFileError(
         err instanceof Error && /too large/i.test(err.message)
           ? err.message
-          : "Could not read file. Use .xlsx or .csv format.",
+          : "Could not read file. Supported formats: .xlsx, .xls, .csv, .cvc, .tsv, .ods",
       );
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await processFile(file);
   }
 
   function updateRow(key: string, patch: RowEdit) {
@@ -263,6 +319,8 @@ export function ImportSheet({
   const hasRows = rows.length > 0;
   const restockRows = validRows.filter((r) => r.existing);
   const newRows = validRows.filter((r) => !r.existing);
+  const showStockSource = showCost && validRows.some((r) => r.quantity > 0);
+  const bought = showStockSource && stockMode === "bought";
   const notImported = result
     ? ignoredColumns(result.rawHeaders, overrides)
     : [];
@@ -271,12 +329,50 @@ export function ImportSheet({
       overrides.location !== undefined
     : false;
 
+  // Staff never submit prices: every row is imported at 0 (the owner prices it
+  // later) and an existing product's price is never updated from a sheet.
+  function emitImport(rowsToImport: ImportRow[], options: ImportOptions) {
+    const withSource: ImportOptions =
+      bought && stockSupplierId
+        ? { ...options, bought: { supplierId: stockSupplierId } }
+        : options;
+    // Cost is an owner-only field: never send one for a non-owner (the server refuses it too).
+    const cleaned = showCost
+      ? rowsToImport
+      : rowsToImport.map((r) => ({ ...r, cost: "" }));
+    if (canSetPrices) return onImport(cleaned, withSource);
+    onImport(
+      cleaned.map((r) => ({ ...r, price: 0 })),
+      { ...withSource, updatePrice: false },
+    );
+  }
+
+  /** Why a "bought" import cannot start yet (checked BEFORE anything is written). */
+  function boughtProblem(): string {
+    if (!bought) return "";
+    if (!stockSupplierId)
+      return "Choose the supplier, or pick “Already in my shop”.";
+    if (!isOnline)
+      return "You are offline. Recording a purchase needs internet. Connect, or pick “Already in my shop”.";
+    const buying = validRows.filter((r) => r.quantity > 0);
+    if (buying.length > MAX_BOUGHT_LINES)
+      return `A purchase can have at most ${MAX_BOUGHT_LINES} products. Split the file, or pick “Already in my shop”.`;
+    if (buying.some((r) => r.room_id === ""))
+      return "To record a purchase every row needs an existing location. Pick one for each row (new locations are not created in this mode).";
+    if (new Set(buying.map((r) => r.room_id)).size > 1)
+      return "A purchase is delivered to one location. Put all rows in the same location, or import them in separate files.";
+    return "";
+  }
+
   function startImport() {
+    const problem = boughtProblem();
+    setImportProblem(problem);
+    if (problem) return;
     if (restockRows.length > 0) {
       setShowRestockModal(true);
       return;
     }
-    onImport(validRows, { mode: "restock", updatePrice: false });
+    emitImport(validRows, { mode: "restock", updatePrice: false });
   }
 
   // Empty numeric cells that will be saved as 0 (per column + totals).
@@ -350,35 +446,67 @@ export function ImportSheet({
             className="text-xs mt-1"
             style={{ color: "var(--color-ink-tertiary)" }}
           >
-            Your sheet is imported exactly as written. Empty quantity, min stock
+            Your file is imported exactly as written. Empty quantity, min stock
             or price cells are set to <strong>0</strong> and highlighted, and
             you can edit anything in the preview before saving. Add a{" "}
             <strong>location</strong> column (matching one of your location
             names) to put each product in its own location.
           </p>
-          <button
-            type="button"
-            onClick={downloadTemplate}
-            className="btn btn-ghost btn-sm"
-            style={{ marginTop: 8, padding: "3px 10px", fontSize: "0.75rem" }}
+          <div
+            style={{
+              display: "flex",
+              gap: 8,
+              marginTop: 8,
+              flexWrap: "wrap",
+            }}
           >
-            <svg
-              width="12"
-              height="12"
-              fill="none"
-              viewBox="0 0 24 24"
-              style={{ marginRight: 4 }}
+            <button
+              type="button"
+              onClick={downloadExcelTemplate}
+              className="btn btn-ghost btn-sm"
+              style={{ padding: "3px 10px", fontSize: "0.75rem" }}
             >
-              <path
-                d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            Download template
-          </button>
+              <svg
+                width="12"
+                height="12"
+                fill="none"
+                viewBox="0 0 24 24"
+                style={{ marginRight: 4 }}
+              >
+                <path
+                  d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              Download Excel template (.xlsx)
+            </button>
+            <button
+              type="button"
+              onClick={downloadTemplate}
+              className="btn btn-ghost btn-sm"
+              style={{ padding: "3px 10px", fontSize: "0.75rem" }}
+            >
+              <svg
+                width="12"
+                height="12"
+                fill="none"
+                viewBox="0 0 24 24"
+                style={{ marginRight: 4 }}
+              >
+                <path
+                  d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              Download CSV template (.csv)
+            </button>
+          </div>
         </div>
       </div>
 
@@ -386,23 +514,51 @@ export function ImportSheet({
       {!result && (
         <div
           onClick={() => fileRef.current?.click()}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onDragEnter={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!loading) setIsDragging(true);
+          }}
+          onDragLeave={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(false);
+            if (loading) return;
+            const file = e.dataTransfer.files?.[0];
+            if (file) {
+              void processFile(file);
+            }
+          }}
           style={{
-            border: "2px dashed var(--color-border-input)",
+            border: isDragging
+              ? "2px dashed var(--color-brand-500)"
+              : "2px dashed var(--color-border-input)",
             borderRadius: 12,
             padding: "48px 24px",
             textAlign: "center",
             cursor: loading ? "default" : "pointer",
+            background: isDragging ? "var(--color-brand-50)" : "transparent",
             transition: "border-color 0.15s, background 0.15s",
             marginBottom: 16,
           }}
           onMouseEnter={(e) => {
-            if (loading) return;
+            if (loading || isDragging) return;
             (e.currentTarget as HTMLDivElement).style.borderColor =
               "var(--color-brand-400)";
             (e.currentTarget as HTMLDivElement).style.background =
               "var(--color-brand-50)";
           }}
           onMouseLeave={(e) => {
+            if (isDragging) return;
             (e.currentTarget as HTMLDivElement).style.borderColor =
               "var(--color-border-input)";
             (e.currentTarget as HTMLDivElement).style.background =
@@ -431,15 +587,18 @@ export function ImportSheet({
             className="text-sm font-medium"
             style={{ color: "var(--color-ink-primary)", marginBottom: 4 }}
           >
-            {loading ? "Reading file…" : "Click to upload spreadsheet"}
+            {loading
+              ? "Reading file…"
+              : "Click or drag & drop to upload spreadsheet"}
           </p>
           <p className="text-xs" style={{ color: "var(--color-ink-tertiary)" }}>
-            Supports .xlsx, .xls, .csv
+            Supports Excel (.xlsx, .xls, .xlsm, .xlsb), CSV (.csv, .cvc, .tsv,
+            .txt), and OpenDocument (.ods)
           </p>
           <input
             ref={fileRef}
             type="file"
-            accept=".xlsx,.xls,.csv"
+            accept=".xlsx,.xls,.csv,.cvc,.tsv,.txt,.ods,.xlsm,.xlsb,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/plain,text/tab-separated-values,application/vnd.oasis.opendocument.spreadsheet,application/vnd.ms-excel.sheet.macroEnabled.12,application/vnd.ms-excel.sheet.binary.macroEnabled.12"
             style={{ display: "none" }}
             onChange={handleFile}
           />
@@ -631,7 +790,7 @@ export function ImportSheet({
                 color: "var(--color-ink-secondary)",
               }}
             >
-              <strong>Not imported</strong> (AutoShop has no field for{" "}
+              <strong>Not imported</strong> (Kazivida has no field for{" "}
               {notImported.length === 1 ? "this column" : "these columns"}
               ):{" "}
               {notImported.map((h) => (
@@ -760,6 +919,7 @@ export function ImportSheet({
                     "Qty",
                     "Min",
                     "Price",
+                    ...(showCost ? ["Buying cost"] : []),
                     "",
                   ].map((h, i) => (
                     <th
@@ -918,9 +1078,32 @@ export function ImportSheet({
                           field="price"
                           row={row}
                           width={90}
+                          disabled={!canSetPrices}
                           onChange={(v) => updateRow(row._key, { price: v })}
                         />
                       </td>
+                      {showCost && (
+                        <td style={{ padding: "6px 8px" }}>
+                          <input
+                            className="input"
+                            aria-label="Buying cost"
+                            inputMode="decimal"
+                            placeholder="unknown"
+                            title="What you pay the supplier. Leave empty if you don't know it yet."
+                            style={{
+                              ...textInputStyle(90),
+                              borderColor:
+                                row.error === "Fix buying cost"
+                                  ? "var(--color-danger)"
+                                  : undefined,
+                            }}
+                            value={row.cost}
+                            onChange={(e) =>
+                              updateRow(row._key, { cost: e.target.value })
+                            }
+                          />
+                        </td>
+                      )}
                       <td
                         style={{
                           padding: "6px 8px",
@@ -1101,6 +1284,34 @@ export function ImportSheet({
             </div>
           )}
 
+          {showStockSource && (
+            <div style={{ marginBottom: 14 }}>
+              <OpeningStockSource
+                shopId={shopId}
+                mode={stockMode}
+                onModeChange={(m) => {
+                  setStockMode(m);
+                  setImportProblem("");
+                }}
+                supplierId={stockSupplierId}
+                onSupplierChange={(id) => {
+                  setStockSupplierId(id);
+                  setImportProblem("");
+                }}
+                isOnline={isOnline}
+              />
+            </div>
+          )}
+          {importProblem && (
+            <p
+              className="text-sm"
+              role="alert"
+              style={{ color: "var(--color-danger)", marginBottom: 10 }}
+            >
+              {importProblem}
+            </p>
+          )}
+
           {/* Actions */}
           <div
             style={{
@@ -1138,12 +1349,16 @@ export function ImportSheet({
 
       <ImportRestockModal
         isOpen={showRestockModal}
-        restockRows={restockRows}
+        restockRows={
+          canSetPrices
+            ? restockRows
+            : restockRows.map((r) => ({ ...r, price: 0 }))
+        }
         newCount={newRows.length}
         onClose={() => setShowRestockModal(false)}
         onConfirm={(options) => {
           setShowRestockModal(false);
-          onImport(validRows, options);
+          emitImport(validRows, options);
         }}
       />
     </div>

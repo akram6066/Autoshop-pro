@@ -1,89 +1,31 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { usePathname } from "next/navigation";
+import { useState, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import {
-  motion,
-  useScroll,
-  useMotionValueEvent,
-  useMotionValue,
-  useSpring,
-} from "framer-motion";
 import { Menu, X, ArrowRight } from "lucide-react";
 import Container from "./Container";
 
 const NAV_LINKS = [
-  { href: "/", label: "Product", id: "" },
-  { href: "/#features", label: "Features", id: "features" },
-  { href: "/#solutions", label: "Solutions", id: "solutions" },
-  { href: "/#pricing", label: "Pricing", id: "pricing" },
-  { href: "/contact", label: "Contact", id: "contact" },
-];
+  { href: "/", label: "Home" },
+  { href: "/#showcase", label: "Platform" },
+  { href: "/#features", label: "Features" },
+  { href: "/#multi-branch", label: "Multi-Branch" },
+  { href: "/#security", label: "Security" },
+  { href: "/#pricing", label: "Pricing" },
+  { href: "/#faq", label: "FAQ" },
+] as const;
 
-function MagneticButton({
-  children,
-  href,
-  className,
-}: {
-  children: React.ReactNode;
-  href: string;
-  className?: string;
-}) {
-  const ref = useRef<HTMLAnchorElement>(null);
-  const x = useMotionValue(0);
-  const y = useMotionValue(0);
-
-  const mouseXSpring = useSpring(x, { stiffness: 150, damping: 15, mass: 0.1 });
-  const mouseYSpring = useSpring(y, { stiffness: 150, damping: 15, mass: 0.1 });
-
-  const handleMouseMove = (e: React.MouseEvent<HTMLAnchorElement>) => {
-    if (!ref.current) return;
-    const rect = ref.current.getBoundingClientRect();
-    const width = rect.width;
-    const height = rect.height;
-    const mouseX = e.clientX - rect.left - width / 2;
-    const mouseY = e.clientY - rect.top - height / 2;
-    x.set(mouseX * 0.2);
-    y.set(mouseY * 0.2);
-  };
-
-  const handleMouseLeave = () => {
-    x.set(0);
-    y.set(0);
-  };
-
-  return (
-    <motion.a
-      ref={ref}
-      href={href}
-      onMouseMove={handleMouseMove}
-      onMouseLeave={handleMouseLeave}
-      style={{ x: mouseXSpring, y: mouseYSpring }}
-      className={className}
-    >
-      {children}
-    </motion.a>
-  );
-}
-
-function LandingNav() {
-  // const pathname = usePathname();
+export default function LandingNav() {
   const [menuOpen, setMenuOpen] = useState(false);
-  const { scrollY } = useScroll();
-  const [hidden, setHidden] = useState(false);
   const [scrolled, setScrolled] = useState(false);
 
-  useMotionValueEvent(scrollY, "change", (latest) => {
-    const previous = scrollY.getPrevious() ?? 0;
-    if (latest > previous && latest > 150 && !menuOpen) {
-      setHidden(true);
-    } else {
-      setHidden(false);
-    }
-    setScrolled(latest > 20);
-  });
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 12);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   useEffect(() => {
     document.body.style.overflow = menuOpen ? "hidden" : "";
@@ -92,145 +34,139 @@ function LandingNav() {
     };
   }, [menuOpen]);
 
-  return (
-    <>
-      <motion.header
-        variants={{
-          visible: { y: 0 },
-          hidden: { y: "-100%" },
-        }}
-        animate={hidden ? "hidden" : "visible"}
-        transition={{ duration: 0.35, ease: "easeInOut" }}
-        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
-          scrolled ? "py-2" : "py-4"
-        }`}
-      >
-        <Container>
-          <div
-            className={`flex items-center justify-between transition-all duration-500 rounded-2xl px-6 ${
-              scrolled
-                ? "bg-[#0a0a0a]/70 backdrop-blur-2xl border border-zinc-800/80 shadow-[0_8px_32px_rgba(0,0,0,0.4)] shadow-inner h-16"
-                : "bg-transparent h-20"
-            }`}
-          >
-            <Link href="/" className="flex-shrink-0 relative group">
-              <div className="absolute inset-0 opacity-0 group-hover:opacity-100 blur-xl bg-brand-500/30 transition-opacity duration-500"></div>
-              <Image
-                src="/logo-dark.svg"
-                alt="AutoShop Pro"
-                width={140}
-                height={36}
-                className="h-8 w-auto relative z-10"
-                priority
-              />
-            </Link>
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [menuOpen]);
 
-            {/* Desktop nav */}
-            <nav className="hidden md:flex items-center gap-8">
-              {NAV_LINKS.map((l) => (
+  return (
+    <header
+      className={`sticky top-0 left-0 right-0 z-50 transition-all duration-200 ${
+        scrolled
+          ? "bg-white/95 backdrop-blur-md border-b border-black/10 shadow-[0_2px_12px_rgba(11,13,18,0.05)]"
+          : "bg-white border-b border-black/[0.07]"
+      }`}
+    >
+      <Container>
+        <div className="flex items-center justify-between h-16 md:h-[72px] gap-4">
+          <Link
+            href="/"
+            className="flex-shrink-0 flex items-center rounded-md focus-visible:outline-2 focus-visible:outline-brand-500 focus-visible:outline-offset-4"
+            aria-label="Kazivida ERP Home"
+          >
+            <Image
+              src="/logo-color.svg"
+              alt="Kazivida ERP"
+              width={182}
+              height={40}
+              className="h-7 sm:h-8 w-auto"
+              loading="eager"
+              fetchPriority="high"
+            />
+          </Link>
+
+          {/* Desktop Navigation */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden lg:flex items-center gap-6"
+          >
+            {NAV_LINKS.map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                className="text-[14px] font-medium text-ink-secondary hover:text-ink-primary transition-colors py-1"
+              >
+                {link.label}
+              </Link>
+            ))}
+          </nav>
+
+          {/* Desktop CTAs */}
+          <div className="hidden md:flex items-center gap-3">
+            <Link
+              href="/login"
+              className="px-4 py-2 text-[14px] font-medium text-ink-primary hover:text-brand-600 rounded-lg hover:bg-brand-50 transition-colors"
+            >
+              Sign In
+            </Link>
+            <Link
+              href="/signup"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-[14px] font-semibold text-white bg-brand-500 hover:bg-brand-600 active:bg-brand-700 transition-colors shadow-[0_1px_2px_rgba(30,63,209,0.25)]"
+            >
+              Get Started
+              <ArrowRight size={15} aria-hidden="true" />
+            </Link>
+          </div>
+
+          {/* Mobile Menu Toggle */}
+          <button
+            type="button"
+            className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-lg text-ink-primary hover:bg-surface-2 transition-colors"
+            aria-label={menuOpen ? "Close menu" : "Open menu"}
+            aria-expanded={menuOpen}
+            aria-controls="mobile-navigation-drawer"
+            onClick={() => setMenuOpen((prev) => !prev)}
+          >
+            {menuOpen ? (
+              <X size={22} aria-hidden="true" />
+            ) : (
+              <Menu size={22} aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </Container>
+
+      {/* Mobile Navigation Drawer */}
+      {menuOpen && (
+        <div
+          id="mobile-navigation-drawer"
+          className="lg:hidden fixed inset-x-0 top-16 md:top-[72px] bottom-0 z-40 bg-white border-t border-black/10 overflow-y-auto menu-slide-in"
+        >
+          <Container className="py-6 flex flex-col gap-2">
+            <nav aria-label="Mobile navigation" className="flex flex-col">
+              {NAV_LINKS.map((link) => (
                 <Link
-                  key={l.href}
-                  href={l.href}
-                  className="relative text-[14px] font-medium text-zinc-200 hover:text-white transition-colors duration-200 group"
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => setMenuOpen(false)}
+                  className="py-3.5 px-2 text-base font-medium text-ink-primary hover:text-brand-600 hover:bg-brand-50 border-b border-black/5 transition-colors"
                 >
-                  {l.label}
-                  <span className="absolute -bottom-1 left-0 w-full h-[2px] bg-brand-500 scale-x-0 group-hover:scale-x-100 transition-transform origin-left duration-300 rounded-full shadow-[0_0_8px_rgba(99,102,241,0.8)]"></span>
+                  {link.label}
                 </Link>
               ))}
+              <Link
+                href="/contact"
+                onClick={() => setMenuOpen(false)}
+                className="py-3.5 px-2 text-base font-medium text-ink-primary hover:text-brand-600 hover:bg-brand-50 border-b border-black/5 transition-colors"
+              >
+                Contact
+              </Link>
             </nav>
 
-            {/* Desktop CTAs */}
-            <div className="hidden md:flex items-center gap-4">
+            <div className="flex flex-col gap-3 pt-6">
               <Link
                 href="/login"
-                className="text-sm font-medium text-zinc-200 hover:text-white transition-colors"
+                onClick={() => setMenuOpen(false)}
+                className="w-full py-3 px-4 text-center text-[15px] font-semibold text-ink-primary bg-surface-2 hover:bg-black/5 border border-black/10 rounded-xl transition-colors"
               >
                 Sign In
               </Link>
-              <MagneticButton
+              <Link
                 href="/signup"
-                className="group relative overflow-hidden px-5 py-2.5 rounded-xl text-sm font-semibold text-white bg-white/10 border border-white/10 hover:border-brand-500/50 transition-colors shadow-[0_0_20px_rgba(255,255,255,0.05)]"
+                onClick={() => setMenuOpen(false)}
+                className="w-full py-3 px-4 text-center text-[15px] font-semibold text-white bg-brand-500 hover:bg-brand-600 rounded-xl transition-colors inline-flex items-center justify-center gap-2"
               >
-                <div className="absolute inset-0 bg-gradient-to-r from-brand-600 to-brand-500 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-                <span className="relative z-10 flex items-center gap-2">
-                  Get Started{" "}
-                  <ArrowRight
-                    size={14}
-                    className="group-hover:translate-x-1 transition-transform"
-                  />
-                </span>
-              </MagneticButton>
-            </div>
-
-            {/* Hamburger */}
-            <button
-              className="md:hidden text-zinc-300 p-2 relative z-50"
-              onClick={() => setMenuOpen(!menuOpen)}
-            >
-              {menuOpen ? <X size={24} /> : <Menu size={24} />}
-            </button>
-          </div>
-        </Container>
-      </motion.header>
-
-      {/* Mobile Menu */}
-      {menuOpen && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-40 bg-[#020202]/95 backdrop-blur-3xl overflow-y-auto pt-28 pb-10"
-        >
-          <Container>
-            <div className="flex flex-col gap-6">
-              {NAV_LINKS.map((l, i) => (
-                <motion.div
-                  key={l.href}
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{
-                    delay: i * 0.1,
-                    duration: 0.4,
-                    ease: "easeOut",
-                  }}
-                >
-                  <Link
-                    href={l.href}
-                    onClick={() => setMenuOpen(false)}
-                    className="block text-3xl font-bold text-zinc-400 hover:text-white border-b border-zinc-900/50 pb-4 tracking-tight"
-                  >
-                    {l.label}
-                  </Link>
-                </motion.div>
-              ))}
-
-              <motion.div
-                className="flex flex-col gap-4 mt-8"
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.5, duration: 0.4 }}
-              >
-                <Link
-                  href="/login"
-                  onClick={() => setMenuOpen(false)}
-                  className="py-4 text-center text-zinc-300 font-medium border border-zinc-800 rounded-xl bg-zinc-900/50"
-                >
-                  Sign In
-                </Link>
-                <Link
-                  href="/signup"
-                  onClick={() => setMenuOpen(false)}
-                  className="py-4 text-center text-white font-semibold bg-gradient-to-r from-brand-600 to-brand-500 rounded-xl shadow-[0_0_30px_rgba(99,102,241,0.3)]"
-                >
-                  Start Free Trial
-                </Link>
-              </motion.div>
+                Get Started
+                <ArrowRight size={16} aria-hidden="true" />
+              </Link>
             </div>
           </Container>
-        </motion.div>
+        </div>
       )}
-    </>
+    </header>
   );
 }
-
-export default LandingNav;

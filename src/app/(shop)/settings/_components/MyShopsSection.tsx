@@ -15,6 +15,8 @@ import type { Shop, ShopWithRole } from "@/types/app";
 import { Section } from "./Section";
 import type { SubInfo } from "./PlanUsageSection";
 import { useSubscription } from "@/hooks/useSubscription";
+import { friendlyError } from "@/lib/api/errors";
+import { isUnlimited } from "@/lib/subscription/pricing";
 
 export function MyShopsSection({ sub: externalSub }: { sub?: SubInfo | null }) {
   const { sub: internalSub } = useSubscription();
@@ -79,7 +81,9 @@ export function MyShopsSection({ sub: externalSub }: { sub?: SubInfo | null }) {
         } else if (error.code === "23505") {
           setFormError("A shop with that name already exists.");
         } else {
-          setFormError(error.message);
+          setFormError(
+            friendlyError(error, "Could not add the shop. Please try again."),
+          );
         }
         return;
       }
@@ -239,7 +243,7 @@ export function MyShopsSection({ sub: externalSub }: { sub?: SubInfo | null }) {
               style={{ color: "var(--color-ink-ghost)" }}
             >
               {ownerShops.length} of{" "}
-              {maxShops >= 999999 ? "unlimited" : maxShops} shops used
+              {isUnlimited(maxShops) ? "unlimited" : maxShops} shops used
             </p>
           )}
         </div>

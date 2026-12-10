@@ -1,40 +1,86 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import type { AdminRole } from "@/lib/admin/permissions";
+import { useState, useEffect, useCallback } from "react";
 import { AdminSidebar } from "./AdminSidebar";
+
+const STORAGE_KEY = "autoshop_admin_sidebar_collapsed";
+const EXPANDED_WIDTH = 240;
+const COLLAPSED_WIDTH = 72;
 
 interface Props {
   children: React.ReactNode;
   adminName: string;
+  role: AdminRole;
 }
 
-export function AdminShell({ children, adminName }: Props) {
-  const [open, setOpen] = useState(true);
+export function AdminShell({ children, adminName, role }: Props) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
+    try {
+      if (localStorage.getItem(STORAGE_KEY) === "true") {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setCollapsed(true);
+      }
+    } catch {
+      // Ignore storage access errors in restricted environments
+    }
+
     function check() {
       const mobile = window.innerWidth < 1024;
       setIsMobile(mobile);
-      // auto-collapse on mobile, auto-open on desktop
-      setOpen((prev) => {
-        if (mobile) return false;
-        // only auto-open if we just crossed to desktop
-        if (!mobile && !prev && window.innerWidth >= 1024) return true;
-        return prev;
-      });
+      if (!mobile) {
+        setMobileOpen(false);
+      }
     }
+
     check();
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setMounted(true);
     window.addEventListener("resize", check);
     return () => window.removeEventListener("resize", check);
   }, []);
 
-  // lock body scroll when mobile drawer is open
+  const toggleDesktopCollapse = useCallback(() => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage access errors
+      }
+      return next;
+    });
+  }, []);
+
+  // Keyboard shortcut: Ctrl+B / Cmd+B toggles the desktop icon rail.
   useEffect(() => {
-    if (isMobile && open) {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "b") return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (window.innerWidth < 1024) return;
+      e.preventDefault();
+      toggleDesktopCollapse();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [toggleDesktopCollapse]);
+
+  // Lock body scroll when mobile drawer is open.
+  useEffect(() => {
+    if (isMobile && mobileOpen) {
       document.body.style.overflow = "hidden";
     } else {
       document.body.style.overflow = "";
@@ -42,21 +88,24 @@ export function AdminShell({ children, adminName }: Props) {
     return () => {
       document.body.style.overflow = "";
     };
-  }, [isMobile, open]);
+  }, [isMobile, mobileOpen]);
 
-  const transition = mounted
-    ? "transform 0.28s cubic-bezier(0.4,0,0.2,1)"
+  const desktopWidth = collapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH;
+  const sidebarWidth = isMobile ? EXPANDED_WIDTH : desktopWidth;
+
+  const sidebarTransition = mounted
+    ? "width 0.2s cubic-bezier(0.4,0,0.2,1), transform 0.25s cubic-bezier(0.4,0,0.2,1)"
     : "none";
   const mlTransition = mounted
-    ? "margin-left 0.28s cubic-bezier(0.4,0,0.2,1)"
+    ? "margin-left 0.2s cubic-bezier(0.4,0,0.2,1)"
     : "none";
 
   return (
     <div style={{ display: "flex", minHeight: "100vh", background: "#f8fafc" }}>
       {/* ── Backdrop (mobile only) ──────────────────────────────── */}
-      {mounted && isMobile && open && (
+      {mounted && isMobile && mobileOpen && (
         <div
-          onClick={() => setOpen(false)}
+          onClick={() => setMobileOpen(false)}
           style={{
             position: "fixed",
             inset: 0,
@@ -75,30 +124,43 @@ export function AdminShell({ children, adminName }: Props) {
           position: "fixed",
           top: 0,
           left: 0,
-          height: "100vh",
-          width: 240,
+          height: "100dvh",
+          width: sidebarWidth,
           zIndex: 40,
-          transform: open ? "translateX(0)" : "translateX(-240px)",
-          transition,
-          boxShadow: open && isMobile ? "8px 0 32px rgba(0,0,0,0.22)" : "none",
+          transform:
+            isMobile && !mobileOpen
+              ? `translateX(-${EXPANDED_WIDTH}px)`
+              : "translateX(0)",
+          transition: sidebarTransition,
+          boxShadow:
+            mobileOpen && isMobile ? "8px 0 32px rgba(0,0,0,0.22)" : "none",
         }}
       >
-        <AdminSidebar adminName={adminName} onClose={() => setOpen(false)} />
+        <AdminSidebar
+          adminName={adminName}
+          role={role}
+          collapsed={collapsed}
+          isMobile={isMobile}
+          onToggle={
+            isMobile ? () => setMobileOpen(false) : toggleDesktopCollapse
+          }
+          onNavigate={isMobile ? () => setMobileOpen(false) : undefined}
+        />
       </div>
 
       {/* ── Main content ────────────────────────────────────────── */}
       <div
+        className={collapsed ? "lg:ml-[72px]" : "lg:ml-[240px]"}
         style={{
           flex: 1,
           minWidth: 0,
-          marginLeft: mounted && !isMobile && open ? 240 : 0,
           transition: mlTransition,
           display: "flex",
           flexDirection: "column",
         }}
       >
-        {/* Sticky top bar — only visible when sidebar is closed (or always on mobile) */}
-        {mounted && !open && (
+        {/* Sticky top bar — mobile only (desktop always shows the icon rail) */}
+        {mounted && isMobile && !mobileOpen && (
           <div
             style={{
               position: "fixed",
@@ -118,8 +180,9 @@ export function AdminShell({ children, adminName }: Props) {
             }}
           >
             <button
-              onClick={() => setOpen(true)}
-              aria-label="Open sidebar"
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Open admin sidebar"
               style={{
                 width: 36,
                 height: 36,
@@ -161,8 +224,7 @@ export function AdminShell({ children, adminName }: Props) {
           style={{
             flex: 1,
             overflow: "auto",
-            // Push content below top bar when sidebar is closed
-            paddingTop: mounted && !open ? 52 : 0,
+            paddingTop: mounted && isMobile && !mobileOpen ? 52 : 0,
             transition: mounted ? "padding-top 0.15s ease" : "none",
           }}
         >

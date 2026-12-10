@@ -122,6 +122,17 @@ const nextConfig: NextConfig = {
         source: "/(.*)",
         headers: securityHeaders,
       },
+      // The app and admin hosts are not for search engines (only the marketing host is indexed).
+      ...["app", "superadmin"].map((sub) => ({
+        source: "/(.*)",
+        has: [
+          {
+            type: "host" as const,
+            value: `${sub}.${process.env.NEXT_PUBLIC_ROOT_DOMAIN ?? "kazivida.com"}`,
+          },
+        ],
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      })),
     ];
   },
 

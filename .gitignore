@@ -32,6 +32,8 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+# the template is the one env file that IS committed (placeholders only)
+!.env.example
 
 # vercel
 .vercel
@@ -45,3 +47,13 @@ next-env.d.ts
 
 # Sentry Config File
 .env.sentry-build-plugin
+
+# production database dumps must never be committed
+/prod_*.sql
+/*_dump.sql
+/*.dump
+/*.pgdump
+
+# Supabase CLI link state is machine-specific and points at a hosted project:
+# never track it, so a clone or CI job can never inherit a production link.
+/supabase/.temp/

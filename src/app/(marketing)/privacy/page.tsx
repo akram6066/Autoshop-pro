@@ -5,7 +5,14 @@ import { PrivacyContent } from "./_components/PrivacyContent";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
-  description: "How AutoShop Pro collects, uses, and protects your data.",
+  description: "How Kazivida collects, uses, and protects your data.",
+  alternates: {
+    canonical: "/privacy",
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
 };
 
 const EFFECTIVE_DATE = "21 May 2026";

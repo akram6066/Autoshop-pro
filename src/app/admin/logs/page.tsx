@@ -1,11 +1,12 @@
 import { adminDb } from "@/lib/admin/db";
+import { requirePermissionPage } from "@/lib/admin/require-admin";
 import { LogsFilters } from "./_components/LogsFilters";
 import { LogsTable } from "./_components/LogsTable";
 import { ClearLogsButton, PruneLogsButton } from "./_components/LogActions";
-import { countOldLogs } from "./_actions";
 import {
   AdminPageWrapper,
   AdminPagination,
+  parseAdminPage,
 } from "@/app/admin/_components/AdminUI";
 
 interface PageProps {
@@ -13,13 +14,15 @@ interface PageProps {
 }
 
 const PAGE_SIZE = 30;
+const EXCLUDE_SHOP_TOMBSTONES =
+  "details.is.null,details->>action.is.null,details->>action.neq.PERMANENT_DELETE_SHOP";
 
-export default async function AdminLogsPage({ searchParams }: PageProps) {
-  const { category = "", level = "", page = "1" } = await searchParams;
-  const pageNum = Math.max(1, parseInt(page));
+async function loadLogsPage(category: string, level: string, pageNum: number) {
   const from = (pageNum - 1) * PAGE_SIZE;
-
   const db = adminDb();
+  const cutoff90d = new Date(
+    Date.now() - 90 * 24 * 60 * 60 * 1000,
+  ).toISOString();
 
   let query = db
     .from("admin_logs")
@@ -33,40 +36,65 @@ export default async function AdminLogsPage({ searchParams }: PageProps) {
   if (category) query = query.eq("category", category);
   if (level) query = query.eq("level", level);
 
-  const { data: logs, count } = await query;
-  const total = count ?? 0;
-  const totalPages = Math.ceil(total / PAGE_SIZE);
+  // Run paged logs fetch and 90d+ prunable count concurrently (saves 3 round-trips)
+  const [logsRes, oldCountRes] = await Promise.all([
+    query,
+    db
+      .from("admin_logs")
+      .select("id", { count: "exact", head: true })
+      .lt("created_at", cutoff90d)
+      .or(EXCLUDE_SHOP_TOMBSTONES),
+  ]);
 
-  // Resolve UUIDs to names
+  const logs = logsRes.data ?? [];
+  const total = logsRes.count ?? 0;
+  const oldCount = oldCountRes.count ?? 0;
+
   const userIds = [
-    ...new Set((logs ?? []).map((l) => l.user_id).filter(Boolean)),
+    ...new Set(logs.map((l) => l.user_id).filter(Boolean)),
   ] as string[];
   const shopIds = [
-    ...new Set((logs ?? []).map((l) => l.shop_id).filter(Boolean)),
+    ...new Set(logs.map((l) => l.shop_id).filter(Boolean)),
   ] as string[];
 
-  const [profilesRes, shopsRes, oldCount] = await Promise.all([
+  const [profilesRes, shopsRes] = await Promise.all([
     userIds.length > 0
       ? db.from("profiles").select("id, full_name").in("id", userIds)
       : { data: [] },
     shopIds.length > 0
       ? db.from("shops").select("id, name").in("id", shopIds)
       : { data: [] },
-    countOldLogs(),
   ]);
 
-  const userNames = new Map(
-    (profilesRes.data ?? []).map((p) => [
-      p.id as string,
-      (p.full_name ?? "Unknown") as string,
-    ]),
+  return {
+    logs,
+    total,
+    oldCount,
+    userNames: new Map(
+      (profilesRes.data ?? []).map((p) => [
+        p.id as string,
+        (p.full_name ?? "Unknown") as string,
+      ]),
+    ),
+    shopNames: new Map(
+      (shopsRes.data ?? []).map((s) => [
+        s.id as string,
+        (s.name ?? "Unknown") as string,
+      ]),
+    ),
+  };
+}
+
+export default async function AdminLogsPage({ searchParams }: PageProps) {
+  await requirePermissionPage("system.view");
+  const { category = "", level = "", page } = await searchParams;
+  const pageNum = parseAdminPage(page);
+  const { logs, total, oldCount, userNames, shopNames } = await loadLogsPage(
+    category,
+    level,
+    pageNum,
   );
-  const shopNames = new Map(
-    (shopsRes.data ?? []).map((s) => [
-      s.id as string,
-      (s.name ?? "Unknown") as string,
-    ]),
-  );
+  const totalPages = Math.ceil(total / PAGE_SIZE);
 
   function filterHref(overrides: Record<string, string>) {
     const p = new URLSearchParams({ category, level, page: "1", ...overrides });
@@ -100,11 +128,7 @@ export default async function AdminLogsPage({ searchParams }: PageProps) {
       </p>
 
       <LogsFilters category={category} level={level} filterHref={filterHref} />
-      <LogsTable
-        logs={logs ?? []}
-        userNames={userNames}
-        shopNames={shopNames}
-      />
+      <LogsTable logs={logs} userNames={userNames} shopNames={shopNames} />
       <AdminPagination
         current={pageNum}
         total={totalPages}

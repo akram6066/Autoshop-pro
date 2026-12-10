@@ -3,7 +3,16 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
-import type { InventoryLevel, Product, Room } from "@/types/app";
+import {
+  getLocalInventoryLevels,
+  seedInventoryLevels,
+} from "@/lib/db/instance";
+import type {
+  InventoryLevel,
+  Product,
+  ProductVariant,
+  Room,
+} from "@/types/app";
 
 export const inventoryLevelKeys = {
   all: (shopId: string) => ["inventory-levels", shopId] as const,
@@ -21,8 +30,9 @@ export interface ProductLocation {
 }
 
 /**
- * Per-location stock rows for a shop. This is the breakdown of the product
- * totals; it is read-only on the client (all writes happen in RPCs).
+ * Per-location stock rows for a shop. Network-first with IndexedDB fallback;
+ * `seedInventoryLevels` overlays unsynced offline transfers and room sales so
+ * background refetches never overwrite pending local inventory changes.
  */
 export function useInventoryLevels(shopId: string | null) {
   return useQuery({
@@ -30,12 +40,20 @@ export function useInventoryLevels(shopId: string | null) {
       ? inventoryLevelKeys.all(shopId)
       : ["inventory-levels-disabled"],
     queryFn: async (): Promise<LevelRow[]> => {
-      const { data, error } = await createClient()
-        .from("inventory_levels")
-        .select("product_id, variant_id, room_id, quantity")
-        .eq("shop_id", shopId!);
-      if (error) throw error;
-      return data ?? [];
+      try {
+        const { data, error } = await createClient()
+          .from("inventory_levels")
+          .select("product_id, variant_id, room_id, quantity")
+          .eq("shop_id", shopId!);
+        if (error) throw error;
+        return await seedInventoryLevels(shopId!, data ?? []);
+      } catch (err) {
+        console.warn(
+          "[useInventoryLevels] Supabase fetch failed, using IndexedDB:",
+          err,
+        );
+        return getLocalInventoryLevels(shopId!);
+      }
     },
     enabled: !!shopId,
     staleTime: 1000 * 60,
@@ -143,10 +161,133 @@ export function resolveProductLocations(
         roomName: roomMap.get(roomId)!,
         quantity: 0,
       }))
-      .sort((a, b) => a.roomName.localeCompare(b.roomName));
+      .sort((a, b) => a.roomName.localeCompare(b.roomName))
+      .slice(0, 1);
   }
 
   return [];
+}
+
+/**
+ * View-model entry representing a single product in a specific storage location.
+ * Database keeps one canonical `products` record while Inventory & POS project
+ * each stocked room as an independent, actionable card/row.
+ */
+export interface InventoryLocationRow {
+  rowKey: string;
+  product: Product;
+  roomId: string | null;
+  roomName: string | null;
+  roomQty: number;
+  shopTotalQty: number;
+  sharedRoomCount: number;
+  hasVariants: boolean;
+  roomVariants: ProductVariant[];
+}
+
+export function buildInventoryLocationRows({
+  products,
+  variantsByProduct,
+  levels,
+  rooms,
+  roomFilter = "all",
+}: {
+  products: ReadonlyArray<Product>;
+  variantsByProduct: ReadonlyMap<string, ProductVariant[]>;
+  levels: ReadonlyArray<LevelRow>;
+  rooms: ReadonlyArray<Pick<Room, "id" | "name">>;
+  roomFilter?: string;
+}): InventoryLocationRow[] {
+  const roomMap = new Map<string, string>();
+  for (const r of rooms) {
+    roomMap.set(r.id, r.name);
+  }
+
+  const levelsByProduct = new Map<string, LevelRow[]>();
+  for (const l of levels) {
+    const arr = levelsByProduct.get(l.product_id);
+    if (arr) {
+      arr.push(l);
+    } else {
+      levelsByProduct.set(l.product_id, [l]);
+    }
+  }
+
+  const rows: InventoryLocationRow[] = [];
+
+  for (const p of products) {
+    if (p.is_archived) continue;
+
+    const pVariants = variantsByProduct.get(p.id) ?? [];
+    const hasVariants = pVariants.length > 0;
+    const fallbackQty = hasVariants
+      ? pVariants.reduce((sum, v) => sum + v.quantity, 0)
+      : p.quantity;
+
+    const pLevels = levelsByProduct.get(p.id) ?? [];
+    const allLocations = resolveProductLocations(
+      { id: p.id, room_id: p.room_id, quantity: fallbackQty },
+      pLevels,
+      roomMap,
+    );
+
+    const locsSum = allLocations.reduce((sum, l) => sum + l.quantity, 0);
+    const shopTotalQty =
+      allLocations.length > 0 && locsSum > 0 ? locsSum : fallbackQty;
+
+    if (allLocations.length === 0) {
+      if (roomFilter !== "all") continue;
+      rows.push({
+        rowKey: `${p.id}@unassigned`,
+        product: p,
+        roomId: null,
+        roomName: null,
+        roomQty: Math.max(0, fallbackQty),
+        shopTotalQty: Math.max(0, fallbackQty),
+        sharedRoomCount: 1,
+        hasVariants,
+        roomVariants: pVariants,
+      });
+      continue;
+    }
+
+    const visibleLocations =
+      roomFilter === "all"
+        ? allLocations
+        : allLocations.filter((l) => l.roomId === roomFilter);
+
+    for (const loc of visibleLocations) {
+      let roomVariants = pVariants;
+      if (hasVariants && pLevels.length > 0) {
+        const mapped = pVariants.map((v) => {
+          const vQty = pLevels
+            .filter((l) => l.room_id === loc.roomId && l.variant_id === v.id)
+            .reduce((sum, l) => sum + l.quantity, 0);
+          return { ...v, quantity: Math.max(0, vQty) };
+        });
+        if (allLocations.length > 1 && loc.quantity > 0) {
+          const stocked = mapped.filter((v) => v.quantity > 0);
+          roomVariants = stocked.length > 0 ? stocked : mapped;
+        } else {
+          roomVariants = mapped;
+        }
+      }
+
+      rows.push({
+        rowKey: `${p.id}@${loc.roomId}`,
+        product: p,
+        roomId: loc.roomId,
+        roomName: loc.roomName,
+        roomQty: loc.quantity,
+        shopTotalQty,
+        sharedRoomCount: allLocations.length,
+        hasVariants,
+        roomVariants,
+      });
+    }
+  }
+
+  return rows;
 }
 
 /**

@@ -1,33 +1,47 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
-import { useAuthStore } from "@/stores/authStore";
+import { useRestockWorkspace } from "@/stores/restockStore";
+import { useCan } from "@/hooks/useCan";
+import { useAuthStore, selectPurchasingEnabled } from "@/stores/authStore";
 import { useRestockProduct } from "@/hooks/useProducts";
 import { useRooms } from "@/hooks/useRooms";
 import { friendlyError } from "@/lib/api/errors";
+
+export interface RestockingProductTarget {
+  id: string;
+  name: string;
+  size?: string | null;
+  sku?: string | null;
+  currentQty: number;
+  room_id?: string | null;
+  roomName?: string | null;
+}
 
 export function RestockModal({
   product,
   onClose,
 }: {
-  product: {
-    id: string;
-    name: string;
-    size?: string | null;
-    sku?: string | null;
-    currentQty: number;
-    room_id?: string | null;
-  };
+  product: RestockingProductTarget;
   onClose: () => void;
 }) {
   const shopId = useAuthStore((s) => s.shopId);
+  const isOwner = useCan("manage_purchases");
+  const purchasingEnabled = useAuthStore(selectPurchasingEnabled);
+  const workspace = useRestockWorkspace();
   const { data: rooms = [] } = useRooms(shopId);
   const [quantity, setQuantity] = useState<number | "">("");
   const [locationId, setLocationId] = useState<string>(
     product.room_id || rooms[0]?.id || "",
   );
   const { mutateAsync: restockProduct, isPending } = useRestockProduct();
+
+  const selectedRoomName =
+    rooms.find((r) => r.id === (locationId || product.room_id))?.name ??
+    product.roomName ??
+    null;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -60,7 +74,11 @@ export function RestockModal({
     if (result.status === "offline") {
       toast.warning("Restocked offline - will sync when reconnected.");
     } else {
-      toast.success(`Successfully added ${qty} to ${product.name}.`);
+      toast.success(
+        selectedRoomName
+          ? `Added ${qty} to ${product.name} (${selectedRoomName}).`
+          : `Successfully added ${qty} to ${product.name}.`,
+      );
     }
 
     onClose();
@@ -88,7 +106,17 @@ export function RestockModal({
             {product.size ? ` - ${product.size}` : ""}
             {product.sku ? ` (SKU: ${product.sku})` : ""}
           </strong>
-          . Current quantity: <strong>{product.currentQty}</strong>
+          .{" "}
+          {product.roomName ? (
+            <>
+              Current in <strong>{product.roomName}</strong>:{" "}
+              <strong>{product.currentQty}</strong>
+            </>
+          ) : (
+            <>
+              Current quantity: <strong>{product.currentQty}</strong>
+            </>
+          )}
         </p>
 
         <form onSubmit={handleSubmit}>
@@ -127,6 +155,42 @@ export function RestockModal({
               placeholder="e.g. 10"
             />
           </div>
+
+          {isOwner &&
+            purchasingEnabled &&
+            shopId &&
+            workspace.ready &&
+            (locationId || product.room_id || rooms[0]?.id) && (
+              <p
+                className="text-xs mb-3"
+                style={{ color: "var(--color-ink-secondary)" }}
+              >
+                Buying from a supplier?{" "}
+                <Link
+                  href="/purchases/restock"
+                  className="underline font-medium"
+                  onClick={() =>
+                    workspace.addLines([
+                      {
+                        productId: product.id,
+                        name: product.name,
+                        size: product.size,
+                        sku: product.sku,
+                        locationId:
+                          locationId || product.room_id || rooms[0]?.id || "",
+                        currentQty: product.currentQty,
+                        quantity:
+                          quantity === "" ? undefined : Number(quantity),
+                      },
+                    ])
+                  }
+                >
+                  Order from supplier
+                </Link>{" "}
+                to record the supplier, cost and invoice. Stock is added when
+                the goods are received.
+              </p>
+            )}
 
           <div className="flex gap-2 justify-end">
             <button

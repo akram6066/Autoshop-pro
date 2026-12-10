@@ -1,0 +1,47 @@
+name: DB integration (PostgreSQL 17, Docker)
+
+# Real PostgreSQL 17 (Supabase image, pinned by digest in tests/docker/config.ts) with
+# the real Supabase roles and default privileges, separate connections for the
+# concurrency tests. Separate from ci.yml on purpose: the PGlite suites
+# (npm run test:db) stay the fast, Docker-free check; this one needs a Docker engine.
+#
+# No secrets, no production credentials, no external database: the container is created
+# for the run, published on 127.0.0.1 only, and removed at the end.
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+    branches: [main, staging]
+    paths:
+      - 'supabase/migrations/**'
+      - 'tests/docker/**'
+      - 'vitest.docker.config.ts'
+      - '.github/workflows/db-docker.yml'
+
+jobs:
+  pg17:
+    name: PostgreSQL 17 integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Pull the pinned image
+        run: docker pull supabase/postgres@sha256:0d16f6b3441ecf21318b0b45fce78ffb6a469dd141119ebfd4810088f417a857
+
+      - name: PostgreSQL 17 integration tests
+        run: npm run test:docker
+
+      - name: Remove the test container (also on failure)
+        if: always()
+        run: docker rm -f -v autoshop-pg17-test || true

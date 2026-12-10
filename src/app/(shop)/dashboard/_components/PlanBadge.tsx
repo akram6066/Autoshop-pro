@@ -12,12 +12,12 @@ const PLAN_STYLE: Record<
   },
   pro: {
     label: "Pro",
-    bg: "rgba(99, 102, 241, 0.15)", // brand-500/15
-    color: "#818cf8", // brand-400
-    border: "rgba(99, 102, 241, 0.3)",
+    bg: "rgba(59, 110, 245, 0.15)", // brand-500/15
+    color: "#7fa0ff", // brand-400
+    border: "rgba(59, 110, 245, 0.3)",
   },
   ultra_pro: {
-    label: "Big Companies",
+    label: "Business",
     bg: "rgba(168, 85, 247, 0.15)", // purple-500/15
     color: "#c084fc", // purple-400
     border: "rgba(168, 85, 247, 0.3)",

@@ -3,14 +3,18 @@
 import { useState } from "react";
 import { formatCurrency } from "@/lib/utils";
 import type { CartItem } from "@/types/app";
+import { isUnpriced } from "@/lib/pos/unpriced";
+import { UnpricedBadge } from "./UnpricedBadge";
 
 export function CartRow({
   item,
+  roomName,
   onQtyChange,
   onRemove,
   onPriceEdit,
 }: {
   item: CartItem;
+  roomName?: string | null;
   onQtyChange: (qty: number) => void;
   onRemove: () => void;
   onPriceEdit: (price: number, reason: string) => void;
@@ -53,26 +57,63 @@ export function CartRow({
 
   return (
     <div style={{ borderBottom: "1px solid var(--color-border-subtle)" }}>
-      <div className="flex items-center gap-3 py-3">
-        <div className="flex-1 min-w-0">
-          <p
-            className="text-sm font-medium truncate"
-            style={{ color: "var(--color-ink-primary)" }}
-          >
-            {item.product.name}
-          </p>
-          {item.variantSize && (
-            <span
-              className="text-xs px-1.5 py-px rounded-md font-medium"
-              style={{
-                background: "var(--color-brand-50)",
-                color: "var(--color-brand-700)",
-              }}
+      <div className="py-3">
+        {/* Line 1: full product name (wraps to two lines) and remove */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <p
+              className="line-clamp-2 break-words text-sm font-medium"
+              style={{ color: "var(--color-ink-primary)" }}
+              title={item.product.name}
             >
-              {item.variantSize}
-            </span>
-          )}
-          <div className="flex items-center gap-1.5 mt-0.5">
+              {item.product.name}
+            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {roomName && (
+                <span
+                  className="inline-block rounded px-1.5 py-0.5 text-[10px] font-medium"
+                  style={{
+                    background: "var(--color-surface-2)",
+                    color: "var(--color-ink-secondary)",
+                  }}
+                >
+                  {roomName}
+                </span>
+              )}
+              {item.variantSize && (
+                <span
+                  className="rounded-md px-1.5 py-px text-xs font-medium"
+                  style={{
+                    background: "var(--color-brand-50)",
+                    color: "var(--color-brand-700)",
+                  }}
+                >
+                  {item.variantSize}
+                </span>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onRemove}
+            className="btn btn-ghost btn-sm btn-icon flex-shrink-0"
+            style={{ color: "var(--color-ink-ghost)" }}
+            aria-label="Remove item"
+          >
+            <svg width="14" height="14" fill="none" viewBox="0 0 24 24">
+              <path
+                d="M18 6L6 18M6 6l12 12"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+        </div>
+
+        {/* Line 2: unit price (editable), quantity stepper, line total */}
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={openEdit}
@@ -88,7 +129,7 @@ export function CartRow({
               }}
             >
               <span
-                className="text-xs"
+                className="whitespace-nowrap text-xs"
                 style={{ color: "var(--color-ink-tertiary)" }}
               >
                 {formatCurrency(item.unit_price)} each
@@ -109,9 +150,10 @@ export function CartRow({
                 />
               </svg>
             </button>
+            {isUnpriced(item.unit_price) && <UnpricedBadge />}
             {isOverridden && (
               <span
-                className="text-xs px-1 py-px rounded"
+                className="rounded px-1 py-px text-xs"
                 style={{
                   background: "var(--color-warning-light)",
                   color: "var(--color-warning)",
@@ -122,65 +164,49 @@ export function CartRow({
               </span>
             )}
           </div>
+
+          <div className="flex flex-shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onQtyChange(item.quantity - 1)}
+              aria-label="Decrease quantity"
+              className="flex h-8 w-8 select-none items-center justify-center rounded-md text-sm font-semibold transition-all hover:bg-[var(--color-surface-3)] active:scale-90"
+              style={{
+                background: "var(--color-surface-2)",
+                color: "var(--color-ink-secondary)",
+                border: "1px solid var(--color-border-input)",
+              }}
+            >
+              −
+            </button>
+            <span
+              className="w-7 select-none text-center text-sm font-bold"
+              style={{ color: "var(--color-ink-primary)" }}
+            >
+              {item.quantity}
+            </span>
+            <button
+              type="button"
+              onClick={() => onQtyChange(item.quantity + 1)}
+              disabled={item.quantity >= item.maxQuantity}
+              aria-label="Increase quantity"
+              className="flex h-8 w-8 select-none items-center justify-center rounded-md text-sm font-semibold transition-all hover:bg-[var(--color-surface-3)] active:scale-90"
+              style={{
+                background: "var(--color-surface-2)",
+                color: "var(--color-ink-secondary)",
+                border: "1px solid var(--color-border-input)",
+              }}
+            >
+              +
+            </button>
+            <span
+              className="ml-1 min-w-[4.5rem] text-right text-sm font-semibold"
+              style={{ color: "var(--color-ink-primary)" }}
+            >
+              {formatCurrency(item.quantity * item.unit_price)}
+            </span>
+          </div>
         </div>
-
-        <div className="flex items-center gap-1 flex-shrink-0">
-          <button
-            type="button"
-            onClick={() => onQtyChange(item.quantity - 1)}
-            className="w-8 h-8 rounded-md flex items-center justify-center text-sm font-semibold transition-all active:scale-90 select-none hover:bg-[var(--color-surface-3)]"
-            style={{
-              background: "var(--color-surface-2)",
-              color: "var(--color-ink-secondary)",
-              border: "1px solid var(--color-border-input)",
-            }}
-          >
-            −
-          </button>
-          <span
-            className="w-8 text-center text-sm font-bold select-none"
-            style={{ color: "var(--color-ink-primary)" }}
-          >
-            {item.quantity}
-          </span>
-          <button
-            type="button"
-            onClick={() => onQtyChange(item.quantity + 1)}
-            disabled={item.quantity >= item.maxQuantity}
-            className="w-8 h-8 rounded-md flex items-center justify-center text-sm font-semibold transition-all active:scale-90 select-none hover:bg-[var(--color-surface-3)]"
-            style={{
-              background: "var(--color-surface-2)",
-              color: "var(--color-ink-secondary)",
-              border: "1px solid var(--color-border-input)",
-            }}
-          >
-            +
-          </button>
-        </div>
-
-        <span
-          className="text-sm font-semibold min-w-[4rem] text-right flex-shrink-0"
-          style={{ color: "var(--color-ink-primary)" }}
-        >
-          {formatCurrency(item.quantity * item.unit_price)}
-        </span>
-
-        <button
-          type="button"
-          onClick={onRemove}
-          className="btn btn-ghost btn-sm btn-icon"
-          style={{ color: "var(--color-ink-ghost)" }}
-          aria-label="Remove item"
-        >
-          <svg width="14" height="14" fill="none" viewBox="0 0 24 24">
-            <path
-              d="M18 6L6 18M6 6l12 12"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
       </div>
 
       {editing && (

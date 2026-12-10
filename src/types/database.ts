@@ -18,6 +18,7 @@ export interface Database {
           address: string | null;
           created_at: string;
           plan: string;
+          billing_owner_id: string | null;
         };
         Insert: {
           id?: string;
@@ -25,6 +26,7 @@ export interface Database {
           address?: string | null;
           created_at?: string;
           plan?: string;
+          billing_owner_id?: string | null;
         };
         Update: {
           id?: string;
@@ -32,6 +34,7 @@ export interface Database {
           address?: string | null;
           created_at?: string;
           plan?: string;
+          billing_owner_id?: string | null;
         };
         Relationships: [];
       };
@@ -349,6 +352,66 @@ export interface Database {
         };
         Relationships: [];
       };
+      customer_returns: {
+        Row: {
+          id: string;
+          shop_id: string;
+          customer_id: string | null;
+          sale_id: string | null;
+          sale_item_id: string | null;
+          product_id: string | null;
+          variant_id: string | null;
+          room_id: string | null;
+          quantity: number;
+          unit_price: number;
+          refund_amount: number;
+          refund_method: string;
+          reason: string | null;
+          user_id: string | null;
+          created_at: string;
+          metadata: Json;
+          idempotency_key: string | null;
+        };
+        Insert: {
+          id?: string;
+          shop_id: string;
+          customer_id?: string | null;
+          sale_id?: string | null;
+          sale_item_id?: string | null;
+          product_id?: string | null;
+          variant_id?: string | null;
+          room_id?: string | null;
+          quantity: number;
+          unit_price?: number;
+          refund_amount?: number;
+          refund_method?: string;
+          reason?: string | null;
+          user_id?: string | null;
+          created_at?: string;
+          metadata?: Json;
+          idempotency_key?: string | null;
+        };
+        Update: {
+          id?: string;
+          shop_id?: string;
+          customer_id?: string | null;
+          sale_id?: string | null;
+          sale_item_id?: string | null;
+          product_id?: string | null;
+          variant_id?: string | null;
+          room_id?: string | null;
+          quantity?: number;
+          unit_price?: number;
+          refund_amount?: number;
+          refund_method?: string;
+          reason?: string | null;
+          user_id?: string | null;
+          created_at?: string;
+          metadata?: Json;
+          idempotency_key?: string | null;
+        };
+        Relationships: [];
+      };
       sales: {
         Row: {
           id: string;
@@ -357,10 +420,13 @@ export interface Database {
           total_amount: number;
           payment_method: string;
           delivery_address: string | null;
+          /** NULL = not recorded (sale predates the column); 0 = no delivery fee. */
+          delivery_fee: number | null;
           customer_id: string | null;
           amount_paid: number;
           synced: boolean;
           created_at: string;
+          recorded_at: string | null;
           status: string;
           invoice_number: string | null;
         };
@@ -371,10 +437,12 @@ export interface Database {
           total_amount: number;
           payment_method?: string;
           delivery_address?: string | null;
+          delivery_fee?: number | null;
           customer_id?: string | null;
           amount_paid?: number;
           synced?: boolean;
           created_at?: string;
+          recorded_at?: string | null;
           status?: string;
           invoice_number?: string | null;
         };
@@ -385,10 +453,12 @@ export interface Database {
           total_amount?: number;
           payment_method?: string;
           delivery_address?: string | null;
+          delivery_fee?: number | null;
           customer_id?: string | null;
           amount_paid?: number;
           synced?: boolean;
           created_at?: string;
+          recorded_at?: string | null;
           status?: string;
           invoice_number?: string | null;
         };
@@ -400,7 +470,9 @@ export interface Database {
           sale_id: string;
           product_id: string;
           variant_id: string | null;
+          room_id: string | null;
           quantity: number;
+          returned_quantity: number;
           unit_price: number;
           original_price: number | null;
           override_reason: string | null;
@@ -410,7 +482,9 @@ export interface Database {
           sale_id: string;
           product_id: string;
           variant_id?: string | null;
+          room_id?: string | null;
           quantity: number;
+          returned_quantity?: number;
           unit_price: number;
           original_price?: number | null;
           override_reason?: string | null;
@@ -420,7 +494,9 @@ export interface Database {
           sale_id?: string;
           product_id?: string;
           variant_id?: string | null;
+          room_id?: string | null;
           quantity?: number;
+          returned_quantity?: number;
           unit_price?: number;
           original_price?: number | null;
           override_reason?: string | null;
@@ -580,7 +656,7 @@ export interface Database {
           id: string;
           shop_id: string;
           supplier_name: string;
-          status: "draft" | "received" | "partial";
+          status: "draft" | "received" | "partial" | "ordered" | "cancelled";
           received_by: string | null;
           received_at: string | null;
           synced: boolean;
@@ -590,7 +666,7 @@ export interface Database {
           id?: string;
           shop_id: string;
           supplier_name: string;
-          status?: "draft" | "received" | "partial";
+          status?: "draft" | "received" | "partial" | "ordered" | "cancelled";
           received_by?: string | null;
           received_at?: string | null;
           synced?: boolean;
@@ -600,7 +676,7 @@ export interface Database {
           id?: string;
           shop_id?: string;
           supplier_name?: string;
-          status?: "draft" | "received" | "partial";
+          status?: "draft" | "received" | "partial" | "ordered" | "cancelled";
           received_by?: string | null;
           received_at?: string | null;
           synced?: boolean;
@@ -764,8 +840,297 @@ export interface Database {
           },
         ];
       };
+      subscription_plans: {
+        Row: {
+          id: string;
+          name: string;
+          display_name: string;
+          price_kes: number;
+          annual_discount_pct: number;
+          trial_days: number;
+          tier_rank: number;
+          max_shops: number;
+          max_products_per_shop: number;
+          max_staff_per_shop: number;
+          max_sales_per_month: number;
+          max_rooms_per_shop: number;
+          max_categories_per_owner: number;
+          features: Json;
+          is_self_service: boolean;
+          is_active: boolean;
+          archived_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      subscriptions: {
+        Row: {
+          id: string;
+          user_id: string;
+          plan_id: string;
+          pending_plan_id: string | null;
+          pending_billing_cycle: "monthly" | "annual" | null;
+          status: string;
+          billing_cycle: "monthly" | "annual";
+          trial_started_at: string | null;
+          trial_ends_at: string | null;
+          current_period_start: string | null;
+          current_period_end: string | null;
+          grace_ends_at: string | null;
+          cancel_at_period_end: boolean;
+          cancelled_at: string | null;
+          suspended_at: string | null;
+          suspension_reason: string | null;
+          is_admin_override: boolean;
+          billing_phone: string | null;
+          auto_bill_at_end: boolean;
+          trial_billing_initiated_at: string | null;
+          period_paid_kes: number;
+          credit_balance_kes: number;
+          custom_limits: Json | null;
+          version: number;
+          notes: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [
+          {
+            foreignKeyName: "subscriptions_plan_id_fkey";
+            columns: ["plan_id"];
+            isOneToOne: false;
+            referencedRelation: "subscription_plans";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      mpesa_payments: {
+        Row: {
+          id: string;
+          account_ref: string | null;
+          user_id: string | null;
+          subscription_id: string | null;
+          idempotency_key: string | null;
+          checkout_request_id: string | null;
+          merchant_request_id: string | null;
+          target_plan_id: string | null;
+          target_plan_name: string | null;
+          billing_cycle: string | null;
+          intent_type: string;
+          list_price_kes: number | null;
+          proration_credit_kes: number;
+          amount_kes: number;
+          phone_number: string;
+          phone_sha256: string | null;
+          mpesa_receipt_number: string | null;
+          status: string;
+          push_state: string;
+          hold_reason: string | null;
+          result_code: number | null;
+          result_desc: string | null;
+          verified_at: string | null;
+          verified_result_code: number | null;
+          verification_source: string | null;
+          last_verify_at: string | null;
+          verify_attempts: number;
+          callback_payload: Json | null;
+          created_at: string;
+          completed_at: string | null;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      trial_eligibility: {
+        Row: {
+          id: string;
+          user_id: string | null;
+          email_hmac: string;
+          phone_hmac: string | null;
+          pepper_version: number;
+          first_trial_plan_name: string;
+          trial_started_at: string;
+          trial_ends_at: string;
+          expires_at: string;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      subscription_events: {
+        Row: {
+          id: string;
+          account_ref: string;
+          subscription_id: string | null;
+          user_id: string | null;
+          event_type: string;
+          from_status: string | null;
+          to_status: string;
+          from_plan_id: string | null;
+          to_plan_id: string | null;
+          actor_type: string;
+          actor_id: string | null;
+          payment_id: string | null;
+          idempotency_key: string | null;
+          metadata: Json;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      billing_invoices: {
+        Row: {
+          id: string;
+          invoice_number: string;
+          account_ref: string;
+          user_id: string | null;
+          subscription_id: string | null;
+          payment_id: string | null;
+          plan_name: string;
+          plan_display_name: string;
+          billing_cycle: "monthly" | "annual";
+          period_start: string;
+          period_end: string;
+          subtotal_kes: number;
+          credit_applied_kes: number;
+          total_paid_kes: number;
+          mpesa_receipt_number: string | null;
+          status: "paid" | "void" | "refunded" | "partially_refunded";
+          issued_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      billing_refunds: {
+        Row: {
+          id: string;
+          account_ref: string;
+          payment_id: string;
+          invoice_id: string | null;
+          user_id: string | null;
+          amount_kes: number;
+          reason: string;
+          mpesa_reversal_ref: string | null;
+          status: "requested" | "approved" | "completed" | "rejected";
+          entitlement_action: "none" | "revoke_period" | "shorten_period";
+          requested_by: string | null;
+          approved_by: string | null;
+          created_at: string;
+          completed_at: string | null;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      billing_credit_ledger: {
+        Row: {
+          id: string;
+          account_ref: string;
+          user_id: string | null;
+          subscription_id: string | null;
+          delta_kes: number;
+          balance_after_kes: number;
+          entry_type: string;
+          payment_id: string | null;
+          invoice_id: string | null;
+          refund_id: string | null;
+          idempotency_key: string;
+          reason: string;
+          metadata: Json;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
     };
     Functions: {
+      nairobi_month_start: {
+        Args: { p_ts?: string };
+        Returns: string;
+      };
+      resolve_user_entitlement: {
+        Args: { p_user_id?: string };
+        Returns: {
+          user_id: string | null;
+          subscription_id: string | null;
+          raw_status: string;
+          effective_status: string;
+          subscribed_plan_name: string;
+          effective_plan_name: string;
+          effective_plan_display_name: string;
+          tier_rank: number;
+          is_paid_entitled: boolean;
+          in_grace_period: boolean;
+          is_suspended: boolean;
+          can_write: boolean;
+          is_admin_override: boolean;
+          billing_cycle: string;
+          trial_ends_at: string | null;
+          current_period_start: string | null;
+          current_period_end: string | null;
+          grace_ends_at: string | null;
+          cancel_at_period_end: boolean;
+          pending_plan_name: string | null;
+          credit_balance_kes: number;
+          max_shops: number;
+          max_products_per_shop: number;
+          max_staff_per_shop: number;
+          max_sales_per_month: number;
+          max_rooms_per_shop: number;
+          max_categories_per_owner: number;
+          features: Json;
+          quota_month_start: string;
+          quota_timezone: string;
+        }[];
+      };
+      resolve_shop_entitlement: {
+        Args: { p_shop_id: string };
+        Returns: {
+          shop_id: string;
+          billing_owner_id: string | null;
+          subscription_id: string | null;
+          raw_status: string;
+          effective_status: string;
+          subscribed_plan_name: string;
+          effective_plan_name: string;
+          effective_plan_display_name: string;
+          tier_rank: number;
+          is_paid_entitled: boolean;
+          in_grace_period: boolean;
+          is_suspended: boolean;
+          can_write: boolean;
+          is_admin_override: boolean;
+          billing_cycle: string | null;
+          trial_ends_at: string | null;
+          current_period_start: string | null;
+          current_period_end: string | null;
+          grace_ends_at: string | null;
+          cancel_at_period_end: boolean;
+          pending_plan_name: string | null;
+          credit_balance_kes: number;
+          max_shops: number;
+          max_products_per_shop: number;
+          max_staff_per_shop: number;
+          max_sales_per_month: number;
+          max_rooms_per_shop: number;
+          max_categories_per_owner: number;
+          features: Json;
+          quota_month_start: string;
+          quota_timezone: string;
+        }[];
+      };
+      shop_has_feature: {
+        Args: { p_shop_id: string; p_feature: string };
+        Returns: boolean;
+      };
       create_additional_shop: {
         Args: { p_name: string; p_address?: string | null };
         Returns: Json;
@@ -802,6 +1167,18 @@ export interface Database {
       record_customer_payment: {
         Args: { p_payment: Json };
         Returns: string;
+      };
+      create_product_variants: {
+        Args: { p_variants: Json };
+        Returns: number;
+      };
+      update_product_variant: {
+        Args: { p_variant_id: string; p_changes: Json };
+        Returns: Json;
+      };
+      delete_product_variant: {
+        Args: { p_variant_id: string };
+        Returns: boolean;
       };
       get_product_analytics: {
         Args: {
@@ -852,7 +1229,14 @@ export interface Database {
         Returns: { date: string; total_revenue: number; order_count: number }[];
       };
       get_sales_with_staff: {
-        Args: { p_shop_id: string; p_offset?: number; p_limit?: number };
+        Args: {
+          p_shop_id: string;
+          p_offset?: number;
+          p_limit?: number;
+          p_start_date?: string;
+          p_end_date?: string;
+          p_search?: string;
+        };
         Returns: {
           id: string;
           total_amount: number;
@@ -863,7 +1247,28 @@ export interface Database {
           status: string;
           amount_paid: number;
           delivery_address: string | null;
+          invoice_number: string | null;
         }[];
+      };
+      get_my_permissions: {
+        Args: { p_shop_id: string };
+        Returns: Record<string, boolean>;
+      };
+      get_member_permissions: {
+        Args: { p_shop_id: string };
+        Returns: {
+          user_id: string;
+          role: string;
+          permissions: Record<string, boolean>;
+        }[];
+      };
+      set_member_permissions: {
+        Args: {
+          p_shop_id: string;
+          p_user_id: string;
+          p_permissions: Record<string, boolean>;
+        };
+        Returns: Record<string, boolean>;
       };
       get_shop_team: {
         Args: { p_shop_id: string };
@@ -908,6 +1313,10 @@ export interface Database {
       };
       manage_customer: {
         Args: { p_op: string; p_customer: Json };
+        Returns: string;
+      };
+      process_customer_return: {
+        Args: { p_return: Json };
         Returns: string;
       };
       manage_product: {
@@ -998,7 +1407,7 @@ export interface Database {
       product_category: "tire" | "battery" | "rim";
       movement_type: "IN" | "OUT";
       movement_reason: "sale" | "restock" | "adjustment" | "transfer";
-      po_status: "draft" | "received" | "partial";
+      po_status: "draft" | "received" | "partial" | "ordered" | "cancelled";
     };
   };
 }

@@ -23,7 +23,6 @@ const instrumentSerif = Instrument_Serif({
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
-  weight: ["400", "500"],
   variable: "--font-mono",
   display: "swap",
 });
@@ -31,16 +30,40 @@ const jetbrainsMono = JetBrains_Mono({
 // ─── Metadata ─────────────────────────────────────────────────────────────────
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://kazivida.com"),
   title: {
-    default: "AutoShop Pro",
-    template: "%s | AutoShop Pro",
+    default:
+      "Kazivida ERP — Inventory, Point of Sale & Multi-Branch Management",
+    template: "%s | Kazivida ERP",
   },
   description:
-    "Offline-first inventory and point of sale for automotive parts shops — built for the African market.",
+    "Manage inventory, point of sale, purchases, suppliers, and multiple branches with Kazivida ERP — an offline-first business management platform.",
+  openGraph: {
+    type: "website",
+    siteName: "Kazivida ERP",
+    title: "Kazivida ERP — Know your stock. Close every sale.",
+    description:
+      "Manage inventory, sales, purchases, suppliers and multiple branches with one powerful business management platform.",
+    images: [
+      {
+        url: "/marketing/pos-cart-retail.jpg",
+        width: 2880,
+        height: 1800,
+        alt: "Kazivida ERP Business Dashboard",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Kazivida ERP — Know your stock. Close every sale.",
+    description:
+      "Manage inventory, sales, purchases, suppliers and multiple branches with one powerful business management platform.",
+    images: ["/marketing/pos-cart-retail.jpg"],
+  },
   icons: {
     icon: [
-      { url: "/icon.svg", type: "image/svg+xml" },
-      { url: "/favicon.ico", sizes: "32x32", type: "image/x-icon" },
+      { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "16x16 32x32", type: "image/x-icon" },
       { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
       { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
     ],
@@ -52,11 +75,11 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "AutoShop Pro",
+    title: "Kazivida ERP",
   },
   robots: {
-    index: false,
-    follow: false,
+    index: true,
+    follow: true,
   },
 };
 

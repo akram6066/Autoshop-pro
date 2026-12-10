@@ -1,5 +1,6 @@
 "use client";
 
+import { isFreePlanName } from "@/lib/plans";
 import { useState, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore, selectShopId, selectPlanName } from "@/stores/authStore";
@@ -38,7 +39,8 @@ export default function ReportsPage() {
   const [customTo, setCustomTo] = useState(() => toISO(new Date()));
 
   useEffect(() => {
-    if (planName === "trial" || planName === "free") router.replace("/billing");
+    if (planName !== null && isFreePlanName(planName))
+      router.replace("/billing");
   }, [planName, router]);
 
   const { from, to } = useMemo(() => {
@@ -76,8 +78,7 @@ export default function ReportsPage() {
     [summary],
   );
 
-  if (planName === null || planName === "trial" || planName === "free")
-    return null;
+  if (planName === null || isFreePlanName(planName)) return null;
 
   function exportCSV() {
     const rows = [

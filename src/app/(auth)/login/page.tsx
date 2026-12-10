@@ -22,7 +22,7 @@ export default async function LoginPage() {
           </Suspense>
         </div>
       </div>
-      
+
       {/* Right Pane - Visuals (Desktop Only) */}
       <div className="hidden lg:flex flex-1 relative items-center justify-center bg-[var(--color-surface-2)] border-l border-[var(--color-border-subtle)] overflow-hidden">
         {/* Aurora Mesh Gradient */}
@@ -30,11 +30,15 @@ export default async function LoginPage() {
           <div className="absolute top-[20%] left-[20%] w-[500px] h-[500px] bg-brand-600/20 blur-[120px] rounded-full mix-blend-screen animate-pulse duration-1000"></div>
           <div className="absolute bottom-[20%] right-[20%] w-[600px] h-[600px] bg-purple-600/10 blur-[130px] rounded-full mix-blend-screen"></div>
         </div>
-        
+
         {/* Decorative Grid */}
-        <div 
+        <div
           className="absolute inset-0 z-0 opacity-[0.03]"
-          style={{ backgroundImage: 'linear-gradient(to right, #ffffff 1px, transparent 1px), linear-gradient(to bottom, #ffffff 1px, transparent 1px)', backgroundSize: '40px 40px' }}
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, #ffffff 1px, transparent 1px), linear-gradient(to bottom, #ffffff 1px, transparent 1px)",
+            backgroundSize: "40px 40px",
+          }}
         ></div>
 
         <div className="relative z-10 p-12 max-w-lg text-center">
@@ -46,10 +50,14 @@ export default async function LoginPage() {
             System Operational
           </div>
           <h2 className="text-4xl font-extrabold tracking-tight text-[var(--color-ink-primary)] mb-6 leading-tight">
-            Manage your auto shop like a <span className="text-transparent bg-clip-text bg-gradient-to-r from-brand-300 to-purple-400">pro.</span>
+            Manage your auto shop like a{" "}
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-brand-300 to-purple-400">
+              pro.
+            </span>
           </h2>
           <p className="text-lg text-[var(--color-ink-secondary)] font-medium">
-            Join hundreds of successful shop owners who trust AutoShop Pro to run their daily operations, inventory, and sales.
+            Join hundreds of successful shop owners who trust Kazivida to run
+            their daily operations, inventory, and sales.
           </p>
         </div>
       </div>

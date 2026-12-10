@@ -4,8 +4,17 @@ export type UserRole = "owner" | "staff";
 export type MovementType = "IN" | "OUT";
 export type MovementReason = "sale" | "restock" | "adjustment" | "transfer";
 export type SyncOperation = "INSERT" | "UPDATE" | "DELETE";
-export type SyncStatus = "pending" | "synced" | "failed";
-export type POStatus = "draft" | "received" | "partial";
+/**
+ * "quarantined": the entry's owner could not be established safely. It is
+ * never synced, retried, discarded or deleted automatically.
+ */
+export type SyncStatus = "pending" | "synced" | "failed" | "quarantined";
+export type POStatus =
+  | "draft"
+  | "received"
+  | "partial"
+  | "ordered"
+  | "cancelled";
 
 // Category is now a free string — no longer a fixed enum
 export type Category = string;
@@ -18,6 +27,11 @@ export interface Shop {
   address: string | null;
   created_at: string;
   plan: string;
+  /**
+   * false = "simple mode": Purchases, Suppliers and the restock workspace are hidden.
+   * Missing (an older cached shop) is treated as ON, so nothing disappears on a stale cache.
+   */
+  purchasing_enabled?: boolean;
 }
 
 export interface TeamMember {
@@ -143,6 +157,8 @@ export interface Sale {
   customer_id: string | null;
   amount_paid: number;
   delivery_address: string | null;
+  /** Optional; absent/null on sales that predate the column (fee was inside total_amount). */
+  delivery_fee?: number | null;
   synced: boolean;
   created_at: string;
   status?: "completed" | "voided";
@@ -168,10 +184,57 @@ export interface CustomerPayment {
   created_at: string;
 }
 
+export type RefundMethod = "credit" | "cash" | "mpesa" | "other";
+
+export interface CustomerReturn {
+  id: string;
+  shop_id: string;
+  customer_id: string | null;
+  sale_id: string | null;
+  sale_item_id: string | null;
+  product_id: string;
+  variant_id: string | null;
+  room_id: string | null;
+  quantity: number;
+  unit_price: number;
+  refund_amount: number;
+  refund_method: RefundMethod;
+  reason: string | null;
+  user_id: string | null;
+  created_at: string;
+  metadata?: Record<string, unknown>;
+  idempotency_key?: string | null;
+  // Augmented UI fields
+  product_name?: string;
+  sku?: string;
+  variant_size?: string;
+  room_name?: string;
+}
+
+export interface CustomerReturnInput {
+  id?: string;
+  shop_id: string;
+  customer_id?: string | null;
+  /** Required: refunds are always tied to the sale line being returned. */
+  sale_id: string;
+  sale_item_id: string;
+  product_id: string;
+  variant_id?: string | null;
+  room_id?: string | null;
+  quantity: number;
+  unit_price: number;
+  refund_amount?: number;
+  refund_method?: RefundMethod;
+  reason?: string | null;
+  device_id?: string;
+}
+
 export interface SaleItem {
   id: string;
   sale_id: string;
   product_id: string;
+  variant_id?: string | null;
+  room_id?: string | null;
   quantity: number;
   unit_price: number;
   original_price: number | null;
@@ -265,6 +328,7 @@ export interface ProductAuditEvent {
 export type SyncCommandType =
   | "RECORD_SALE"
   | "RECORD_CUSTOMER_PAYMENT"
+  | "PROCESS_CUSTOMER_RETURN"
   | "RECORD_STOCK_MOVEMENT"
   | "RECORD_INVENTORY_MOVEMENT"
   | "MANAGE_PRODUCT"
@@ -285,7 +349,117 @@ export interface SyncCommand {
   error: string | null;
   attempts: number;
   created_at: string;
+  /**
+   * Supabase auth user that created the entry. Only that user, authenticated,
+   * may sync or retry it. null/absent = unknown owner (entry is quarantined).
+   */
+  user_id?: string | null;
+  /** How user_id was established. */
+  owner_source?: QueueOwnerSource;
+  /** Status the entry had before it was quarantined. */
+  quarantined_from?: SyncStatus;
+  quarantine_reason?: QuarantineReason;
+  /**
+   * Legacy entries only: actor id found in the (client-controlled) payload.
+   * Informational hint for the owner's export; NEVER used as an owner.
+   */
+  legacy_actor_id?: string | null;
+
+  // ── RECORD_INVENTORY_MOVEMENT entries only (lib/sync/movementOutcome.ts) ──
+  /**
+   * Set when the entry becomes FAILED: "refused" = the server answered with a
+   * verdict from its content rules (it was never applied); "unknown" = retries
+   * ran out / opaque error / authorization refusal (an earlier attempt may have
+   * committed). Absent on older entries: inferred conservatively.
+   */
+  failure_kind?: "refused" | "unknown";
+  /** When this entry was last put on the wire (ISO). */
+  last_attempt_at?: string;
+  /**
+   * True once the answer to the last send was PROCESSED (so that attempt is
+   * over); false while it was sent and no answer was processed (it may still
+   * commit). Absent = never sent by a build that records it.
+   */
+  attempt_settled?: boolean;
+
+  // ── Owner-reviewed recovery of a quarantined entry (lib/sync/recovery*.ts) ──
+  // The ORIGINAL quarantined entry is never edited into a sendable one. An
+  // approving owner creates a separate RECOVERY entry (local key
+  // `recovery:<original id>`) that is sent under the ORIGINAL operation id.
+
+  /**
+   * RECOVERY entry only: the operation id sent on the wire (as `id` and as
+   * every idempotency_key). It is the original quarantined entry's id; the
+   * local queue key differs. Use wireIdOf(), never `id`, for the wire.
+   */
+  wire_id?: string;
+  /** RECOVERY entry only: id of the original quarantined entry. */
+  recovered_from?: string;
+  /** RECOVERY entry only: the server-verified owner who approved it. */
+  recovery_approved_by?: string;
+  recovery_approved_at?: string;
+  /**
+   * RECOVERY entry only: the (unverified, client-editable) actor id of the
+   * original entry. Informational for the audit log; NEVER an owner.
+   */
+  recovery_legacy_actor_id?: string | null;
+  /**
+   * RECOVERY entry only, once FAILED: the stable code of the failure
+   * (idempotency_conflict, duplicate_key, rejected, not_authorized,
+   * recovery_*, not_a_member, exhausted). The state of the original is
+   * derived from this code, never from the wording of `error`.
+   */
+  recovery_failure_code?: string;
+  /** ORIGINAL entry only: where its recovery stands. */
+  recovery?: RecoveryInfo;
+  /** ORIGINAL entry only: set when its recovery entry was accepted. */
+  recovered_at?: string;
+  recovered_by?: string;
 }
+
+/**
+ * Lifecycle of an owner-reviewed recovery, stored on the ORIGINAL entry.
+ *   in_progress  a recovery entry exists and is waiting to / being sent
+ *   completed    the server accepted it (recovered_at is set)
+ *   conflict     TERMINAL: the operation id is already used by another creator
+ *                or shop. No retry, no re-approval, no replacement id.
+ *   mismatch     TERMINAL: the SAME user and shop already hold a DIFFERENT
+ *                operation under this id (23505, DETAIL idempotency_mismatch).
+ *                Not a conflict with another owner, so it has its own state and
+ *                its own wording; re-sending the same payload can only repeat
+ *                the answer, so it too is never re-approved.
+ *   blocked      a permanent failure (stock, missing data, authorization...):
+ *                re-approval needs explicit confirmation that the cause is fixed
+ *   retryable    transient failures used up the retries: explicit re-approval
+ */
+export type RecoveryState =
+  | "in_progress"
+  | "completed"
+  | "conflict"
+  | "mismatch"
+  | "blocked"
+  | "retryable";
+
+export interface RecoveryInfo {
+  state: RecoveryState;
+  /** Local key of the recovery entry (`recovery:<original id>`). */
+  entry_id: string;
+  approved_by: string;
+  approved_at: string;
+  /** How many times an owner approved this entry (1 = first approval). */
+  approvals: number;
+  error?: string;
+  code?: string;
+}
+
+export type QueueOwnerSource =
+  | "session" // Supabase session user at enqueue time
+  | "persisted"; // last verified user id (offline, session unavailable)
+
+export type QuarantineReason =
+  | "owner_unknown" // no owner could be resolved at enqueue time
+  | "legacy_actor_unverified" // legacy entry whose payload names an actor (unproven)
+  | "legacy_owner_unknown"; // legacy entry with no recorded actor
 
 export interface PurchaseOrder {
   id: string;
@@ -308,11 +482,13 @@ export interface POItem {
 }
 
 export interface CartItem {
-  cartKey: string; // "${productId}:${variantId ?? ""}"
+  cartKey: string; // "${productId}:${variantId ?? ""}@${roomId ?? ""}"
   product: Product;
   variantId?: string;
   variantSize?: string;
-  maxQuantity: number; // available stock (variant.quantity or product.quantity)
+  roomId?: string | null;
+  roomName?: string | null;
+  maxQuantity: number; // available stock in selected room (or product/variant total offline)
   quantity: number;
   unit_price: number;
   overrideReason?: string;
@@ -338,8 +514,13 @@ export interface LowStockProduct {
   size?: string | null;
   quantity: number;
   min_stock: number;
-  room_id: string;
+  room_id: string | null;
   category: string;
+  rowKey?: string;
+  baseName?: string;
+  variantId?: string | null;
+  hasVariants?: boolean;
+  updatedAt?: string | null;
 }
 
 export interface SalesSummaryRow {

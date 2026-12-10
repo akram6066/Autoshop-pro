@@ -1,20 +1,22 @@
-function Container({
+import type { CSSProperties, ReactNode } from "react";
+
+interface ContainerProps {
+  children: ReactNode;
+  style?: CSSProperties;
+  className?: string;
+}
+
+export default function Container({
   children,
   style,
-  className,
-}: {
-  children: React.ReactNode;
-  style?: React.CSSProperties;
-  className?: string;
-}) {
+  className = "",
+}: ContainerProps) {
   return (
     <div
-      className={className}
-      style={{ maxWidth: 1152, margin: "0 auto", padding: "0 24px", ...style }}
+      className={`mx-auto w-full max-w-[1200px] px-4 sm:px-6 lg:px-8 ${className}`}
+      style={style}
     >
       {children}
     </div>
   );
 }
-
-export default Container;

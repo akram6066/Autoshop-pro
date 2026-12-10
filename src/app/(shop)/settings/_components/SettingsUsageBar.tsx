@@ -1,4 +1,5 @@
 "use client";
+import { isUnlimited } from "@/lib/subscription/pricing";
 
 export function SettingsUsageBar({
   label,
@@ -9,7 +10,7 @@ export function SettingsUsageBar({
   current: number;
   max: number;
 }) {
-  const unlimited = max >= 999999;
+  const unlimited = isUnlimited(max);
   const pct = unlimited ? 0 : Math.min(100, Math.round((current / max) * 100));
   const over = !unlimited && current >= max;
   const warn = !unlimited && pct >= 80;
@@ -60,5 +61,3 @@ export function SettingsUsageBar({
     </div>
   );
 }
-
-

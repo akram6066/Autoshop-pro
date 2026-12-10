@@ -1,15 +1,26 @@
 import Link from "next/link";
 
 interface SubscriptionBannerProps {
+  /** false = the paid plan has ended and the shop is on Free limits. */
   subActive: boolean;
   subDays: number;
   bannerUrgent: boolean;
+  /** Period ended, paid limits still apply for a few days. */
+  inGrace?: boolean;
+  planName: string;
+  priceKes: number;
+  /** Plain-language Free limits, shown when the plan has ended. */
+  freeLimitsText: string;
 }
 
 export function SubscriptionBanner({
   subActive,
   subDays,
   bannerUrgent,
+  inGrace = false,
+  planName,
+  priceKes,
+  freeLimitsText,
 }: SubscriptionBannerProps) {
   const bg = !subActive
     ? "var(--color-danger-light)"
@@ -119,21 +130,23 @@ export function SubscriptionBanner({
           }}
         >
           {!subActive
-            ? "Your free trial has expired"
-            : subDays <= 5
-              ? `Trial expires in ${subDays} day${subDays !== 1 ? "s" : ""}!`
-              : `${subDays} days left in your free trial`}
+            ? `Your ${planName} plan has ended`
+            : inGrace
+              ? `Your ${planName} plan has expired. Renew now`
+              : `Your ${planName} plan ends in ${subDays} day${subDays !== 1 ? "s" : ""}`}
         </p>
         <p style={{ fontSize: "0.8125rem", color: bodyColor }}>
           {!subActive
-            ? "Upgrade to keep all features — pay via M-Pesa."
-            : "Upgrade now — from KES 1,000/month via M-Pesa."}
+            ? `You are on Free limits (${freeLimitsText}). Nothing is deleted, but you can't add beyond them until you renew.`
+            : inGrace
+              ? `You still have your ${planName} limits for a few days. After that you drop to Free limits (${freeLimitsText}). KES ${priceKes.toLocaleString()}/month via M-Pesa.`
+              : `Renew before it ends to keep your ${planName} limits. KES ${priceKes.toLocaleString()}/month via M-Pesa.`}
         </p>
       </div>
 
       {/* CTA */}
       <Link
-        href="/billing?plan=pro"
+        href="/billing"
         style={{
           flexShrink: 0,
           padding: "8px 16px",
@@ -146,7 +159,7 @@ export function SubscriptionBanner({
           whiteSpace: "nowrap",
         }}
       >
-        {!subActive ? "Renew now" : "Upgrade to Pro"}
+        Renew now
       </Link>
     </div>
   );

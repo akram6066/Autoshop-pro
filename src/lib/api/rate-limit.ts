@@ -120,8 +120,7 @@ async function upstashSlidingWindow(
 }
 
 // identity is required — always pass user.id for authenticated routes
-export async function rateLimit(
-  request: NextRequest,
+export async function rateLimitByIdentity(
   cfg: LimitConfig,
   identity: string,
 ): Promise<LimitResult> {
@@ -148,6 +147,14 @@ export async function rateLimit(
   );
 
   return memoryLimit(`rl:${cfg.name}:${identity}`, cfg);
+}
+
+export async function rateLimit(
+  _request: NextRequest,
+  cfg: LimitConfig,
+  identity: string,
+): Promise<LimitResult> {
+  return rateLimitByIdentity(cfg, identity);
 }
 
 export async function enforceRateLimit(

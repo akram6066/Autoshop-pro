@@ -1,5 +1,6 @@
 "use client";
 
+import { useSyncMyPermissions } from "@/hooks/usePermissions";
 import {
   useEffect,
   useRef,
@@ -10,19 +11,29 @@ import {
 import { useRouter } from "next/navigation";
 import { RouteErrorBoundary } from "@/components/ErrorBoundary";
 import { createClient } from "@/lib/supabase/client";
+import { FREE_PLAN_NAMES } from "@/lib/plans";
 import {
   useAuthStore,
   selectRole,
   selectShopId,
   selectIsPaidPlan,
+  isForeignPersistedSession,
 } from "@/stores/authStore";
-import { seedLocalCache, clearLocalDb } from "@/lib/db/instance";
+import { useRestockStore } from "@/stores/restockStore";
+import {
+  seedLocalCache,
+  clearLocalDataPreservingQueue,
+} from "@/lib/db/instance";
 import { listenForCrossTabSync, closeChannel } from "@/lib/sync/queue";
+import { setSessionUserId } from "@/lib/sync/ownership";
+import { useSafeSignOut } from "@/hooks/useSafeSignOut";
+import { SignOutWarningModal } from "@/components/shop/SignOutWarningModal";
 import { ShopHeader } from "@/components/shop/ShopHeader";
 import { Sidebar } from "@/components/shop/Sidebar";
 import EmailConfirmBanner from "@/components/EmailConfirmBanner";
 import { PendingInviteBanner } from "@/components/shop/PendingInviteBanner";
 import { TrialBanner } from "@/components/TrialBanner";
+import { SuspendedBanner } from "@/components/SuspendedBanner";
 import { fetchAllProducts } from "@/lib/supabase/fetchAllProducts";
 import type { Profile, Room, ShopWithRole } from "@/types/app";
 
@@ -51,16 +62,57 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
   const setPlanName = useAuthStore((s) => s.setPlanName);
   const reset = useAuthStore((s) => s.reset);
 
-  // Start closed on mobile so the lg:pl-64 padding never causes white space
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Keep this member's owner-granted permissions fresh for the active shop.
+  useSyncMyPermissions();
 
-  // On desktop, open the sidebar by default once we know the viewport size
+  // Desktop sidebar icon-rail preference (persisted in localStorage).
+  // Defaults to expanded; mobile never uses this because the sidebar is lg:flex.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
   useEffect(() => {
-    if (typeof window !== "undefined" && window.innerWidth >= 1024) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setSidebarOpen(true);
+    try {
+      if (localStorage.getItem("autoshop_sidebar_collapsed") === "true") {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setSidebarCollapsed(true);
+      }
+    } catch {
+      // Ignore storage access errors in restricted environments
     }
   }, []);
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("autoshop_sidebar_collapsed", String(next));
+      } catch {
+        // Ignore storage access errors
+      }
+      return next;
+    });
+  }, []);
+
+  // Keyboard shortcut: Ctrl+B / Cmd+B toggles the desktop icon rail.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "b") return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (window.innerWidth < 1024) return;
+      e.preventDefault();
+      toggleSidebar();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [toggleSidebar]);
 
   const initialised = useRef(false);
   const initInFlight = useRef(false);
@@ -74,6 +126,9 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
       // renders with real data while the Supabase fetch is in-flight.
       // This runs after hydration, so it never causes a hydration mismatch.
       useAuthStore.persist.rehydrate();
+      // Whose persisted state was just loaded (read NOW: the live-session tracking may overwrite
+      // userId afterwards, and the shop / role that came with it would then look verified).
+      const persistedUserId = useAuthStore.getState().userId;
 
       const supabase = createClient();
 
@@ -111,6 +166,13 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
           router.replace("/login");
         }
         return;
+      }
+
+      // The persisted shop / role / shops belong to a DIFFERENT account than the one the server
+      // just verified (a sign-out whose cleanup never ran, a swapped session): never show them.
+      if (isForeignPersistedSession(persistedUserId, user.id)) {
+        useAuthStore.getState().reset();
+        useAuthStore.persist.clearStorage();
       }
 
       const [profileRes, membershipsRes] = await Promise.all([
@@ -193,7 +255,7 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
       // shops.plan is kept in sync with subscriptions by migration 058
       const planName =
         (activeShop as (typeof activeShop & { plan?: string }) | null)?.plan ??
-        "trial";
+        FREE_PLAN_NAMES[0];
       setPlanName(planName);
 
       initialised.current = true;
@@ -213,7 +275,16 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
+      // Track the live Supabase session user for queue ownership.
+      setSessionUserId(event === "SIGNED_OUT" ? null : session?.user?.id);
+
       if (event === "SIGNED_OUT") {
+        // Delete this user's restock drafts (all shops) before the user is forgotten.
+        // If the user is not known here, delete every workspace on the device.
+        const signedOutUserId = useAuthStore.getState().user?.id;
+        if (signedOutUserId)
+          useRestockStore.getState().clearForUser(signedOutUserId);
+        else useRestockStore.getState().clearAll();
         initialised.current = false;
         reset();
         // Clear persisted shop context so the next user starts clean
@@ -224,9 +295,11 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
         } catch {}
         // Release BroadcastChannel so the next session starts with a fresh one.
         closeChannel();
-        // Clear IndexedDB so the next user on this device doesn't see the
-        // previous user's products, rooms, sales, or sync queue.
-        clearLocalDb().catch(console.error);
+        // Clear cached data, but NEVER unsynced work: pending / failed /
+        // quarantined queue entries and the local rows they depend on are
+        // kept and stay owned by their creator (other users cannot see,
+        // sync, retry or discard them).
+        clearLocalDataPreservingQueue().catch(console.error);
         if (signingOut.current) {
           signingOut.current = false;
           router.replace("/login");
@@ -254,7 +327,7 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
     return listenForCrossTabSync(shopId);
   }, [shopId]);
 
-  const handleSignOut = async () => {
+  const performSignOut = async () => {
     const supabase = createClient();
     signingOut.current = true;
     initialised.current = false;
@@ -263,6 +336,9 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
     // router.replace("/login") is handled by the SIGNED_OUT listener above
   };
 
+  // Sync first; if anything is still unsynced, warn before signing out.
+  const signOutFlow = useSafeSignOut(performSignOut);
+
   const isPaidPlan = useAuthStore(selectIsPaidPlan);
 
   return (
@@ -270,24 +346,24 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
       <Sidebar
         role={role}
         isPaidPlan={isPaidPlan}
-        isOpen={sidebarOpen}
-        onToggle={() => setSidebarOpen(!sidebarOpen)}
+        collapsed={sidebarCollapsed}
+        onToggle={toggleSidebar}
       />
 
       <div
-        className={`flex-1 flex flex-col min-w-0 transition-all duration-300 ${
-          sidebarOpen ? "lg:pl-64" : "lg:pl-0"
+        className={`flex-1 flex flex-col min-w-0 transition-[padding-left] duration-200 ease-out motion-reduce:transition-none ${
+          sidebarCollapsed ? "lg:pl-[72px]" : "lg:pl-64"
         }`}
       >
         <ShopHeader
           role={role}
           shopId={shopId}
-          sidebarOpen={sidebarOpen}
-          onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
-          onSignOut={handleSignOut}
+          onSignOut={signOutFlow.requestSignOut}
         />
 
-        <div className="z-30 sticky top-20">
+        {/* Not sticky: banners scroll away so they never permanently eat screen height */}
+        <div>
+          <SuspendedBanner />
           <TrialBanner />
           <PendingInviteBanner />
           <EmailConfirmBanner />
@@ -297,6 +373,14 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
           <RouteErrorBoundary>{children}</RouteErrorBoundary>
         </main>
       </div>
+
+      {signOutFlow.warning !== null && (
+        <SignOutWarningModal
+          warning={signOutFlow.warning}
+          onStay={signOutFlow.cancelSignOut}
+          onSignOut={signOutFlow.confirmSignOut}
+        />
+      )}
     </div>
   );
 }

@@ -22,7 +22,11 @@ export interface PlanMeta {
 export function buildPlanMeta(
   trialEnabled: boolean,
   trialDays: number,
+  plans: Pick<Plan, "name" | "price_kes">[],
 ): Record<string, PlanMeta> {
+  // Prices always come from the plan rows, never from copy.
+  const price = (name: string) =>
+    (plans.find((p) => p.name === name)?.price_kes ?? 0).toLocaleString();
   const trialLabel =
     trialDays === 30
       ? "1 Month Free Trial"
@@ -44,8 +48,8 @@ export function buildPlanMeta(
       badgeColor: "#15803d",
       highlight: true,
       subtitle: trialEnabled
-        ? `Free for ${trialDays} days, then KES 1,000/mo`
-        : "KES 1,000 / month",
+        ? `Free for ${trialDays} days, then KES ${price("pro")}/mo`
+        : `KES ${price("pro")} / month`,
       cta: trialEnabled ? "Start Free Trial →" : "Get Pro →",
       note: trialEnabled ? "No credit card required now" : undefined,
     },
@@ -55,9 +59,9 @@ export function buildPlanMeta(
       badgeColor: "#6d28d9",
       highlight: false,
       subtitle: trialEnabled
-        ? `Free for ${trialDays} days, then KES 2,500/mo`
-        : "KES 2,500 / month",
-      cta: trialEnabled ? "Start Free Trial →" : "Get Big Companies →",
+        ? `Free for ${trialDays} days, then KES ${price("ultra_pro")}/mo`
+        : `KES ${price("ultra_pro")} / month`,
+      cta: trialEnabled ? "Start Free Trial →" : "Get Business →",
       note: trialEnabled ? "No credit card required now" : undefined,
     },
   };

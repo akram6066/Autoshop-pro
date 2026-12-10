@@ -11,9 +11,10 @@
  */
 
 import { generateSku } from "@/lib/sku";
+import { costEntryProblem, normalizeCostCell } from "@/lib/inventory/costCell";
 
 export type NumField = "quantity" | "min_stock" | "price";
-export type TextField = "name" | "size" | "sku" | "category";
+export type TextField = "name" | "size" | "sku" | "category" | "cost";
 export type SheetField = TextField | NumField | "location";
 
 export const NUM_FIELDS: readonly NumField[] = [
@@ -27,6 +28,7 @@ export const FIELD_LABEL: Record<SheetField, string> = {
   size: "Size",
   sku: "SKU",
   category: "Category",
+  cost: "Buying cost",
   location: "Location",
   quantity: "Qty",
   min_stock: "Min stock",
@@ -68,6 +70,8 @@ export interface ImportRow {
   quantity: number;
   min_stock: number;
   price: number;
+  /** Buying cost exactly as typed ("" = not known; never treated as zero). */
+  cost: string;
   error?: string;
   /** Numeric cells that were empty in the sheet and were set to 0. */
   emptyFields?: NumField[];
@@ -157,6 +161,20 @@ const FIELD_ALIASES: Record<SheetField, string[]> = {
     "group",
     "department",
     "section",
+  ],
+  // What the shop PAYS the supplier. Deliberately NOT "cost" / "unit_cost": those headers are
+  // existing aliases of the selling price, and changing that would silently re-price old sheets.
+  cost: [
+    "buying_cost",
+    "buying_price",
+    "buy_price",
+    "buy_cost",
+    "purchase_price",
+    "purchase_cost",
+    "cost_price",
+    "supplier_price",
+    "supplier_cost",
+    "landed_cost",
   ],
   location: [
     "location",
@@ -367,6 +385,8 @@ export function buildRow(
     return reading.value;
   };
 
+  const cost = normalizeCostCell(edit.cost ?? String(get("cost")));
+  const costProblem = costEntryProblem(cost);
   const quantity = num("quantity");
   const min_stock = num("min_stock");
   const price = num("price");
@@ -383,7 +403,9 @@ export function buildRow(
         ? "Location required"
         : invalidLabels.length > 0
           ? `Fix ${invalidLabels.join(", ")}`
-          : undefined;
+          : costProblem
+            ? "Fix buying cost"
+            : undefined;
 
   return {
     _key: `import-${idx}`,
@@ -396,6 +418,7 @@ export function buildRow(
     quantity,
     min_stock,
     price,
+    cost,
     error,
     emptyFields: emptyFields.length > 0 ? emptyFields : undefined,
     invalidFields:
@@ -585,16 +608,108 @@ function toParseResult(table: unknown[][]): ParseResult {
   return { rawHeaders, rawData };
 }
 
+async function readFileAsText(file: File | Blob): Promise<string> {
+  if (typeof file.text === "function") {
+    return file.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("Failed to read file as text"));
+    reader.readAsText(file);
+  });
+}
+
+async function readFileAsArrayBuffer(file: File | Blob): Promise<ArrayBuffer> {
+  if (typeof file.arrayBuffer === "function") {
+    return file.arrayBuffer();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("Failed to read file"));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
 export async function parseFile(file: File): Promise<ParseResult> {
-  if (file.name.toLowerCase().endsWith(".csv")) {
-    return toParseResult(parseCsv(await file.text()));
+  const fileName = (file.name || "").toLowerCase();
+
+  if (file.size > 25 * 1024 * 1024) {
+    throw new Error("File too large (max 25 MB)");
   }
 
-  if (file.size > 10 * 1024 * 1024)
-    throw new Error("File too large (max 10 MB)");
-  const { readSheet } = await import("read-excel-file/browser");
-  const xlsxRows = await readSheet(file as Parameters<typeof readSheet>[0]);
-  return toParseResult(xlsxRows as unknown[][]);
+  // 1. Text-based delimited files (.csv, .cvc, .tsv, .txt)
+  const isDelimitedText =
+    fileName.endsWith(".csv") ||
+    fileName.endsWith(".cvc") ||
+    fileName.endsWith(".tsv") ||
+    fileName.endsWith(".txt") ||
+    file.type === "text/csv" ||
+    file.type === "text/tab-separated-values" ||
+    file.type === "text/plain";
+
+  if (isDelimitedText) {
+    try {
+      const text = await readFileAsText(file);
+      const res = toParseResult(parseCsv(text));
+      if (res.rawHeaders.length > 0) {
+        return res;
+      }
+    } catch {
+      // Fall through to SheetJS if text parsing fails or file is binary
+    }
+  }
+
+  // 2. Spreadsheet binary & XML formats (.xlsx, .xls, .xlsm, .xlsb, .ods, etc.)
+  try {
+    const XLSX = await import("xlsx");
+    const buffer = await readFileAsArrayBuffer(file);
+
+    const workbook = XLSX.read(buffer, {
+      type: "array",
+      cellDates: false,
+      raw: true,
+    });
+
+    if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+      return EMPTY_RESULT;
+    }
+
+    // Check sheets to find the first one that has data
+    for (const sheetName of workbook.SheetNames) {
+      const worksheet = workbook.Sheets[sheetName];
+      if (!worksheet) continue;
+      const rows = XLSX.utils.sheet_to_json(worksheet, {
+        header: 1,
+        defval: "",
+        blankrows: false,
+        raw: true,
+      }) as unknown[][];
+
+      const res = toParseResult(rows);
+      if (res.rawHeaders.length > 0) {
+        return res;
+      }
+    }
+    return EMPTY_RESULT;
+  } catch (sheetJsErr) {
+    // 3. Fallback to readSheet for .xlsx if SheetJS encounters an issue
+    if (fileName.endsWith(".xlsx")) {
+      try {
+        const { readSheet } = await import("read-excel-file/browser");
+        const xlsxRows = await readSheet(
+          file as Parameters<typeof readSheet>[0],
+        );
+        return toParseResult(xlsxRows as unknown[][]);
+      } catch {
+        // Fall through
+      }
+    }
+    throw sheetJsErr;
+  }
 }
 
 // ── Template ─────────────────────────────────────────────────────────────────
@@ -604,3 +719,43 @@ export const TEMPLATE_CSV = [
   "Michelin Pilot Sport 4S,205/55R16,MPS-20555R16,Tire,Main Store,10,3,4500",
   "Amaron Hi-Life,MF55B24L,AMR-55B24L,Battery,Main Store,5,2,8500",
 ].join("\n");
+
+export async function generateExcelTemplate(): Promise<Uint8Array> {
+  const XLSX = await import("xlsx");
+  const ws = XLSX.utils.aoa_to_sheet([
+    [
+      "name",
+      "size",
+      "sku",
+      "category",
+      "location",
+      "quantity",
+      "min_stock",
+      "price",
+    ],
+    [
+      "Michelin Pilot Sport 4S",
+      "205/55R16",
+      "MPS-20555R16",
+      "Tire",
+      "Main Store",
+      10,
+      3,
+      4500,
+    ],
+    [
+      "Amaron Hi-Life",
+      "MF55B24L",
+      "AMR-55B24L",
+      "Battery",
+      "Main Store",
+      5,
+      2,
+      8500,
+    ],
+  ]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Inventory Template");
+  const buffer = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  return new Uint8Array(buffer);
+}

@@ -6,6 +6,8 @@ import { useAuthStore, selectShopId } from "@/stores/authStore";
 import { useCustomers } from "@/hooks/useCustomers";
 import { SearchBar } from "@/components/ui/SearchBar";
 import { CollectDebtModal } from "@/components/customers/CollectDebtModal";
+import { useCan } from "@/hooks/useCan";
+import { DeleteCustomerModal } from "@/components/customers/DeleteCustomerModal";
 import { CustomerStatsBar } from "./_components/CustomerStatsBar";
 import { CustomerList } from "./_components/CustomerList";
 import type { Customer } from "@/types/app";
@@ -16,6 +18,8 @@ export default function CustomersPage() {
   const { data: customers = [], isLoading, isError } = useCustomers(shopId);
   const [search, setSearch] = useState("");
   const [collectTarget, setCollectTarget] = useState<Customer | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Customer | null>(null);
+  const canDeleteCustomers = useCan("delete_customers");
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -42,6 +46,14 @@ export default function CustomersPage() {
           shopId={shopId}
           userId={user.id}
           onClose={() => setCollectTarget(null)}
+        />
+      )}
+
+      {deleteTarget && shopId && (
+        <DeleteCustomerModal
+          customer={deleteTarget}
+          shopId={shopId}
+          onClose={() => setDeleteTarget(null)}
         />
       )}
 
@@ -90,6 +102,7 @@ export default function CustomersPage() {
         isError={isError}
         search={search}
         onCollect={setCollectTarget}
+        onDelete={canDeleteCustomers ? setDeleteTarget : undefined}
       />
     </div>
   );

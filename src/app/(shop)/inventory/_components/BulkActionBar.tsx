@@ -44,7 +44,7 @@ export function BulkActionBar({
           <div
             className="flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold"
             style={{
-              background: "var(--color-brand-600, #2563eb)",
+              background: "var(--color-brand-500, #3b6ef5)",
               color: "#ffffff",
             }}
           >

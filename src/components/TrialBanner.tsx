@@ -16,10 +16,7 @@ export function TrialBanner() {
   // Show when 7 days or fewer remain
   if (sub.daysLeft > 7) return null;
 
-  const planLabel =
-    sub.plan.name === "ultra_pro"
-      ? "Big Companies"
-      : (sub.plan.displayName ?? "Pro");
+  const planLabel = sub.plan.displayName ?? "Pro";
   const priceKes = sub.plan.priceKes.toLocaleString();
   const isUrgent = sub.daysLeft <= 3;
   const isExpired = sub.daysLeft === 0;

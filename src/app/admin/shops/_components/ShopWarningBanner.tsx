@@ -31,12 +31,13 @@ export function ShopWarningBanner({ deletedCount }: { deletedCount: number }) {
           />
         </svg>
         <span style={{ flex: 1 }}>
-          Deleted shops are hidden from users but all their data (products,
-          sales) is preserved. Click{" "}
-          <strong style={{ margin: "0 3px" }}>Restore</strong> to make a shop
-          active again.
+          Deleted shops are hidden from users while their data (products, sales,
+          purchases) stays preserved. Click{" "}
+          <strong style={{ margin: "0 3px" }}>Restore</strong> to reactivate or{" "}
+          <strong style={{ margin: "0 3px" }}>Delete Forever</strong> to erase
+          permanently.
         </span>
-        {deletedCount > 2 && <DeleteAllTrashButton count={deletedCount} />}
+        {deletedCount > 0 && <DeleteAllTrashButton count={deletedCount} />}
       </div>
     </div>
   );

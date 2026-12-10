@@ -1,7 +1,18 @@
 "use client";
 
+export interface DeletingProductTarget {
+  id: string;
+  name: string;
+  size?: string | null;
+  sku?: string | null;
+  roomName?: string | null;
+  roomQty?: number;
+  sharedRoomCount?: number;
+  shopTotalQty?: number;
+}
+
 interface DeleteProductModalProps {
-  product: { id: string; name: string } | null;
+  product: DeletingProductTarget | null;
   isDeleting: boolean;
   onConfirm: () => void;
   onClose: () => void;
@@ -14,6 +25,8 @@ export function DeleteProductModal({
   onClose,
 }: DeleteProductModalProps) {
   if (!product) return null;
+
+  const isMultiRoom = (product.sharedRoomCount ?? 1) > 1;
 
   return (
     <div
@@ -44,17 +57,41 @@ export function DeleteProductModal({
           Delete product?
         </h3>
         <p
-          className="text-sm mb-5"
+          className="text-sm mb-4"
           style={{ color: "var(--color-ink-secondary)" }}
         >
           <strong>{product.name}</strong> will be permanently removed from
           inventory. This cannot be undone.
         </p>
+
+        {isMultiRoom && (
+          <div
+            className="rounded-xl p-3 mb-4 text-xs"
+            style={{
+              background:
+                "var(--color-warning-light, rgba(245, 158, 11, 0.12))",
+              border: "1px solid var(--color-warning, #d97706)",
+              color: "var(--color-ink-primary)",
+            }}
+          >
+            <strong>Multi-location item:</strong> Held across{" "}
+            <strong>{product.sharedRoomCount} locations</strong> (
+            <strong>{product.shopTotalQty ?? product.roomQty ?? 0}</strong>{" "}
+            units total). Deleting removes this product from{" "}
+            <strong>all locations</strong> in your shop.
+          </div>
+        )}
+
         <div className="flex justify-end gap-2">
-          <button className="btn btn-secondary btn-sm" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onClose}
+          >
             Cancel
           </button>
           <button
+            type="button"
             className="btn btn-danger btn-sm"
             disabled={isDeleting}
             onClick={onConfirm}

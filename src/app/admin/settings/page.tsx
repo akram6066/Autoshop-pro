@@ -1,13 +1,16 @@
 import { adminDb } from "@/lib/admin/db";
+import { requirePermissionPage } from "@/lib/admin/require-admin";
 import {
   AdminPageHeader,
   AdminPageWrapper,
 } from "@/app/admin/_components/AdminUI";
 import { TrialSettingsCard } from "./_components/TrialSettingsCard";
+import { BillingSettingsCard } from "./_components/BillingSettingsCard";
 
 export const metadata = { title: "Settings — Admin" };
 
 export default async function AdminSettingsPage() {
+  await requirePermissionPage("settings.view");
   const { data } = await adminDb()
     .from("app_settings")
     .select("value, updated_at")
@@ -21,6 +24,14 @@ export default async function AdminSettingsPage() {
   const days = data?.value?.days ?? 30;
   const updatedAt = data?.updated_at ?? null;
 
+  const { data: billing } = await adminDb()
+    .from("app_settings")
+    .select("value")
+    .eq("key", "billing")
+    .maybeSingle<{ value: { grace_days?: number } }>();
+  // Default matches the database (_billing_grace): 3 days.
+  const graceDays = billing?.value?.grace_days ?? 3;
+
   return (
     <AdminPageWrapper maxWidth={720}>
       <AdminPageHeader
@@ -32,6 +43,7 @@ export default async function AdminSettingsPage() {
         initialDays={days}
         updatedAt={updatedAt}
       />
+      <BillingSettingsCard initialGraceDays={graceDays} />
     </AdminPageWrapper>
   );
 }

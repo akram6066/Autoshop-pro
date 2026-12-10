@@ -17,13 +17,23 @@ export function TrialSettingsCard({
   const [enabled, setEnabled] = useState(initialEnabled);
   const [days, setDays] = useState(initialDays);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   function handleSave() {
+    setError(null);
     startTransition(async () => {
-      await saveTrialSettings(enabled, days);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2500);
+      try {
+        const res = await saveTrialSettings(enabled, days);
+        if (res.ok) {
+          setSaved(true);
+          setTimeout(() => setSaved(false), 2500);
+        } else {
+          setError(res.error);
+        }
+      } catch {
+        setError("Failed to save settings.");
+      }
     });
   }
 
@@ -265,13 +275,24 @@ export function TrialSettingsCard({
                   alignItems: "center",
                 }}
               >
-                ← shown on Pro &amp; Big Companies cards
+                ← shown on Pro &amp; Business cards
               </span>
             </div>
           </div>
         )}
 
         {/* Save */}
+        {error && (
+          <p
+            style={{
+              fontSize: "0.8125rem",
+              color: "#dc2626",
+              marginBottom: 12,
+            }}
+          >
+            {error}
+          </p>
+        )}
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <button
             type="button"

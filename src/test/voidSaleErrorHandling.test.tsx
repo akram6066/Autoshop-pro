@@ -78,7 +78,7 @@ describe("SaleDetailModal void_sale error handling", () => {
             invoice_number: "INV-2026-0043",
           }}
           shopId="shop-1"
-          isOwner={true}
+          canVoid={true}
           onClose={vi.fn()}
           onVoided={vi.fn()}
         />

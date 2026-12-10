@@ -6,6 +6,7 @@ import { Spinner } from "./EditShopModal";
 interface Props {
   shopName: string;
   pending: boolean;
+  error?: string | null;
   onDelete: () => void;
   onClose: () => void;
 }
@@ -13,6 +14,7 @@ interface Props {
 export function DeleteShopModal({
   shopName,
   pending,
+  error,
   onDelete,
   onClose,
 }: Props) {
@@ -123,6 +125,24 @@ export function DeleteShopModal({
             tab any time.
           </p>
         </div>
+
+        {error && (
+          <p
+            role="alert"
+            style={{
+              fontSize: "0.8125rem",
+              color: "#991b1b",
+              background: "#fef2f2",
+              border: "1px solid #fca5a5",
+              borderRadius: 10,
+              padding: "10px 14px",
+              margin: "0 0 18px",
+              lineHeight: 1.5,
+            }}
+          >
+            {error}
+          </p>
+        )}
 
         {/* Divider */}
         <div

@@ -1,10 +1,7 @@
-"use client";
-
 import Link from "next/link";
-import { MouseEvent, useRef } from "react";
-import { motion, useMotionValue, useSpring, useTransform } from "framer-motion";
+import { Check, X, ArrowRight } from "lucide-react";
 import type { PricingPlan } from "@/lib/pricing";
-import { Check, X, ArrowRight, Sparkles } from "lucide-react";
+import { perMonthKes } from "@/lib/subscription/pricing";
 
 export function PlanCard({
   plan,
@@ -13,235 +10,127 @@ export function PlanCard({
   plan: PricingPlan;
   isAnnual?: boolean;
 }) {
-  const isUltra = plan.id === "ultra_pro";
+  const isPaid = (plan.monthlyPrice ?? 0) > 0;
+  const hasDiscount = isAnnual && isPaid && plan.annualDiscountPct > 0;
   const displayPrice =
-    plan.monthlyPrice && isAnnual
-      ? Math.round(plan.monthlyPrice * (1 - plan.annualDiscountPct / 100))
+    plan.monthlyPrice !== null && hasDiscount
+      ? perMonthKes(plan.monthlyPrice, plan.annualDiscountPct, "annual")
       : plan.monthlyPrice;
 
-  const ref = useRef<HTMLDivElement>(null);
-  const x = useMotionValue(0);
-  const y = useMotionValue(0);
-
-  const mouseXSpring = useSpring(x, { stiffness: 300, damping: 20 });
-  const mouseYSpring = useSpring(y, { stiffness: 300, damping: 20 });
-
-  const rotateX = useTransform(mouseYSpring, [-0.5, 0.5], ["5deg", "-5deg"]);
-  const rotateY = useTransform(mouseXSpring, [-0.5, 0.5], ["-5deg", "5deg"]);
-
-  const handleMouseMove = (e: MouseEvent<HTMLDivElement>) => {
-    if (!ref.current) return;
-    const rect = ref.current.getBoundingClientRect();
-    const width = rect.width;
-    const height = rect.height;
-    const mouseX = e.clientX - rect.left;
-    const mouseY = e.clientY - rect.top;
-    const xPct = mouseX / width - 0.5;
-    const yPct = mouseY / height - 0.5;
-    x.set(xPct);
-    y.set(yPct);
-  };
-
-  const handleMouseLeave = () => {
-    x.set(0);
-    y.set(0);
-  };
+  const ctaHref =
+    isPaid && isAnnual ? `${plan.ctaHref}&interval=annual` : plan.ctaHref;
 
   return (
-    <motion.div
-      ref={ref}
-      onMouseMove={handleMouseMove}
-      onMouseLeave={handleMouseLeave}
-      style={{
-        rotateX,
-        rotateY,
-        transformStyle: "preserve-3d",
-      }}
-      className={`group relative rounded-3xl transition-all duration-500 ${
+    <div
+      className={`relative rounded-2xl flex flex-col h-full p-6 sm:p-8 transition-shadow ${
         plan.highlighted
-          ? "ring-2 ring-brand-500/50 shadow-[0_0_60px_rgba(99,102,241,0.15)]"
-          : isUltra
-            ? "ring-1 ring-brand-500/30"
-            : "ring-1 ring-zinc-800/80 hover:ring-zinc-700"
+          ? "bg-white border-2 border-brand-500 shadow-[0_18px_48px_-12px_rgba(39,82,232,0.18)]"
+          : "bg-white border border-black/10 shadow-[0_4px_16px_rgba(11,13,18,0.04)]"
       }`}
     >
-      {/* Background */}
-      <div
-        style={{ transform: "translateZ(30px)" }}
-        className={`relative p-8 flex flex-col h-full rounded-3xl overflow-hidden ${
-          plan.highlighted
-            ? "bg-gradient-to-br from-brand-600 via-brand-700 to-purple-800 pt-10"
-            : "bg-[#0a0a0a]"
-        } ${(plan.badge || (plan.freeTrial && !plan.badge)) ? "pt-10" : ""}`}
-      >
-        {/* Subtle hover glow for non-highlighted */}
-        {!plan.highlighted && (
-          <div className="absolute inset-0 bg-gradient-to-br from-brand-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"></div>
-        )}
-
-        {/* Badge */}
-        {(plan.badge || (plan.freeTrial && !plan.badge)) && (
-          <div
-            className={`absolute top-4 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider whitespace-nowrap shadow-lg z-20 ${
-              plan.badge
-                ? plan.highlighted
-                  ? "bg-white text-brand-600"
-                  : "bg-brand-500 text-white"
-                : "bg-success text-white"
+      {/* Top Badge */}
+      {(plan.badge || (plan.freeTrial && !plan.badge)) && (
+        <div className="mb-4">
+          <span
+            className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold tracking-wide uppercase ${
+              plan.highlighted
+                ? "bg-brand-500 text-white"
+                : "bg-brand-50 text-brand-700 border border-brand-100"
             }`}
           >
             {plan.badge ?? "1 month free"}
-          </div>
-        )}
-
-        {/* Plan name */}
-        <div className="flex items-center gap-2 mb-6 mt-2">
-          {plan.highlighted && <Sparkles size={16} className="text-brand-200" />}
-          <p
-            className={`text-xs font-bold tracking-[0.14em] uppercase ${
-              plan.highlighted
-                ? "text-brand-200"
-                : isUltra
-                  ? "text-brand-400"
-                  : "text-zinc-500"
-            }`}
-          >
-            {plan.name}
-          </p>
-        </div>
-
-        {/* Price */}
-        <div className="flex items-baseline gap-1 mb-2 flex-wrap">
-          {plan.monthlyPrice === 0 ? (
-            <span className="text-4xl sm:text-5xl font-extrabold text-white tracking-tight">Free</span>
-          ) : (
-            <>
-              <span
-                className={`text-sm font-semibold ${
-                  plan.highlighted ? "text-white/60" : "text-zinc-500"
-                }`}
-              >
-                {plan.currency}
-              </span>
-              <span
-                className={`text-4xl sm:text-5xl font-extrabold tracking-tight text-white`}
-              >
-                {displayPrice?.toLocaleString()}
-              </span>
-              <span
-                className={`text-sm font-medium ${
-                  plan.highlighted ? "text-white/40" : "text-zinc-500"
-                }`}
-              >
-                /mo
-              </span>
-            </>
-          )}
-        </div>
-
-        {isAnnual && plan.monthlyPrice && plan.monthlyPrice > 0 && (
-          <p
-            className={`text-sm mb-2 ${
-              plan.highlighted ? "text-white/50" : "text-zinc-600"
-            }`}
-          >
-            <span className="line-through">
-              {plan.currency} {plan.monthlyPrice?.toLocaleString()}
-            </span>{" "}
-            billed annually
-          </p>
-        )}
-
-        {/* Description */}
-        <p
-          className={`text-sm leading-relaxed mb-8 min-h-[2.8em] ${
-            plan.highlighted ? "text-white/60" : "text-zinc-400"
-          }`}
-        >
-          {plan.description}
-        </p>
-
-        {/* CTA button */}
-        <Link
-          href={plan.ctaHref}
-          className={`flex items-center justify-center gap-2 py-3.5 px-6 rounded-xl font-bold text-[15px] transition-all duration-300 ${
-            plan.highlighted
-              ? "bg-white text-brand-600 hover:bg-zinc-100 shadow-[0_4px_20px_rgba(0,0,0,0.15)]"
-              : isUltra
-                ? "bg-gradient-to-r from-brand-600 to-purple-600 text-white hover:from-brand-500 hover:to-purple-500 shadow-[0_4px_20px_rgba(99,102,241,0.3)]"
-                : "bg-zinc-900 text-white border border-zinc-700 hover:border-zinc-600 hover:bg-zinc-800"
-          }`}
-        >
-          {plan.cta}
-          <ArrowRight size={16} />
-        </Link>
-
-        {/* Divider */}
-        <div className="flex items-center gap-4 my-8">
-          <div
-            className={`flex-1 h-px ${
-              plan.highlighted ? "bg-white/15" : "bg-zinc-800"
-            }`}
-          />
-          <span
-            className={`text-[11px] font-bold tracking-[0.08em] uppercase ${
-              plan.highlighted ? "text-white/30" : "text-zinc-600"
-            }`}
-          >
-            What&apos;s included
           </span>
-          <div
-            className={`flex-1 h-px ${
-              plan.highlighted ? "bg-white/15" : "bg-zinc-800"
-            }`}
-          />
         </div>
+      )}
 
-        {/* Feature list */}
-        <ul className="flex flex-col gap-3.5">
-          {plan.features.map((f) => (
-            <li
-              key={f.label}
-              className={`flex items-center gap-3 text-sm ${
-                f.included
-                  ? plan.highlighted
-                    ? "text-white/85"
-                    : "text-zinc-300"
-                  : plan.highlighted
-                    ? "text-white/20"
-                    : "text-zinc-700"
-              }`}
-            >
-              {f.included ? (
-                <div
-                  className={`w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 ${
-                    plan.highlighted
-                      ? "bg-white/20"
-                      : "bg-brand-500/15"
-                  }`}
-                >
-                  <Check
-                    size={12}
-                    className={
-                      plan.highlighted ? "text-white" : "text-brand-400"
-                    }
-                  />
-                </div>
-              ) : (
-                <div className="w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 bg-zinc-800/50">
-                  <X
-                    size={10}
-                    className={
-                      plan.highlighted ? "text-white/20" : "text-zinc-700"
-                    }
-                  />
-                </div>
-              )}
-              {f.label}
-            </li>
-          ))}
-        </ul>
+      {/* Plan Name */}
+      <div className="mb-3">
+        <h3 className="text-sm font-bold tracking-[0.08em] uppercase text-brand-700">
+          {plan.name}
+        </h3>
       </div>
-    </motion.div>
+
+      {/* Price */}
+      <div className="flex items-baseline gap-1.5 mb-2 flex-wrap">
+        {plan.monthlyPrice === 0 ? (
+          <span className="text-4xl font-extrabold text-ink-primary tracking-tight">
+            Free
+          </span>
+        ) : (
+          <>
+            <span className="text-sm font-semibold text-ink-tertiary">
+              {plan.currency}
+            </span>
+            <span className="text-4xl font-extrabold text-ink-primary tracking-tight tabular-nums">
+              {displayPrice?.toLocaleString()}
+            </span>
+            <span className="text-sm font-medium text-ink-tertiary">/mo</span>
+          </>
+        )}
+      </div>
+
+      {hasDiscount && plan.monthlyPrice !== null ? (
+        <p className="text-xs font-medium text-ink-tertiary mb-3">
+          <span className="line-through">
+            {plan.currency} {plan.monthlyPrice.toLocaleString()}
+          </span>{" "}
+          · Save {plan.annualDiscountPct}% billed annually
+        </p>
+      ) : (
+        <div className="mb-3 h-4" aria-hidden="true" />
+      )}
+
+      {/* Description */}
+      <p className="text-sm text-ink-secondary leading-relaxed mb-6 min-h-[2.75rem]">
+        {plan.description}
+      </p>
+
+      {/* CTA */}
+      <Link
+        href={ctaHref}
+        className={`inline-flex items-center justify-center gap-2 py-3 px-5 rounded-xl font-semibold text-[15px] transition-colors ${
+          plan.highlighted
+            ? "bg-brand-500 text-white hover:bg-brand-600 active:bg-brand-700 shadow-[0_2px_8px_rgba(59,110,245,0.28)]"
+            : "bg-surface-2 text-ink-primary hover:bg-brand-50 hover:text-brand-600 border border-black/10"
+        }`}
+      >
+        <span>{plan.cta}</span>
+        <ArrowRight size={16} aria-hidden="true" />
+      </Link>
+
+      {/* Divider */}
+      <div className="flex items-center gap-3 my-6">
+        <div className="flex-1 h-px bg-black/10" />
+        <span className="text-[11px] font-bold tracking-[0.08em] uppercase text-ink-tertiary">
+          Plan details
+        </span>
+        <div className="flex-1 h-px bg-black/10" />
+      </div>
+
+      {/* Features */}
+      <ul className="space-y-3 flex-1">
+        {plan.features.map((f) => (
+          <li
+            key={f.label}
+            className={`flex items-start gap-2.5 text-sm ${
+              f.included ? "text-ink-primary" : "text-black/25"
+            }`}
+          >
+            {f.included ? (
+              <span className="mt-0.5 w-5 h-5 rounded-full bg-brand-50 text-brand-500 flex items-center justify-center flex-shrink-0">
+                <Check size={12} aria-hidden="true" />
+              </span>
+            ) : (
+              <span className="mt-0.5 w-5 h-5 rounded-full bg-surface-2 text-black/25 flex items-center justify-center flex-shrink-0">
+                <X size={11} aria-hidden="true" />
+              </span>
+            )}
+            <span className={f.included ? "font-medium" : "line-through"}>
+              {f.label}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

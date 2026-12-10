@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import { formatCurrency } from "@/lib/utils";
 import {
   PAYMENT_METHOD_LABELS,
@@ -5,7 +8,10 @@ import {
   type CartItem,
 } from "@/types/app";
 import { useAuthStore } from "@/stores/authStore";
-import { ReceiptPrint } from "@/app/(shop)/sales/_components/ReceiptPrint";
+import {
+  ReceiptDocument,
+  ReceiptPrint,
+} from "@/app/(shop)/sales/_components/ReceiptPrint";
 
 export interface ReceiptData {
   saleId: string;
@@ -29,6 +35,18 @@ export function SaleReceipt({
   const shop = useAuthStore((s) => s.shop);
   const profile = useAuthStore((s) => s.profile);
   const staffName = profile?.full_name || "Staff";
+  const [createdAt] = useState(() => new Date().toISOString());
+  const [showPreview, setShowPreview] = useState(false);
+
+  useEffect(() => {
+    if (!showPreview) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowPreview(false);
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [showPreview]);
+
   const debt =
     receipt.amountPaid !== undefined ? receipt.total - receipt.amountPaid : 0;
 
@@ -44,6 +62,19 @@ export function SaleReceipt({
       sku: item.product?.sku ?? null,
     },
   }));
+
+  const printableSale = {
+    id: receipt.saleId,
+    invoice_number: receipt.invoice_number,
+    total_amount: receipt.total,
+    payment_method: receipt.paymentMethod,
+    created_at: createdAt,
+    staff_name: staffName,
+    amount_paid: receipt.amountPaid ?? receipt.total,
+    delivery_address: receipt.deliveryAddress ?? null,
+    customer_name: receipt.customerName ?? null,
+    delivery_fee: receipt.deliveryFee ?? null,
+  };
 
   return (
     <div className="flex items-center justify-center min-h-[60vh] px-4">
@@ -120,7 +151,14 @@ export function SaleReceipt({
               </>
             )}
         </div>
-        <div className="flex flex-col sm:flex-row gap-3">
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowPreview(true)}
+            className="btn btn-secondary flex-1"
+          >
+            Preview
+          </button>
           <button
             type="button"
             onClick={() => window.print()}
@@ -138,21 +176,84 @@ export function SaleReceipt({
         </div>
       </div>
 
+      {/* Responsive Screen Preview Modal */}
+      {showPreview && (
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            style={{
+              background: "rgba(0,0,0,0.6)",
+              backdropFilter: "blur(2px)",
+            }}
+            onClick={() => setShowPreview(false)}
+          />
+          <div className="fixed inset-x-3 sm:inset-x-4 top-1/2 z-50 mx-auto max-w-3xl -translate-y-1/2">
+            <div
+              className="overflow-hidden flex flex-col rounded-2xl"
+              style={{
+                maxHeight: "90vh",
+                background: "var(--color-popup-bg, #ffffff)",
+                border: "1px solid var(--color-border)",
+                boxShadow:
+                  "var(--color-popup-shadow, 0 8px 32px rgba(0,0,0,0.18))",
+              }}
+            >
+              <div
+                className="flex items-center justify-between gap-3 p-4 sm:p-5"
+                style={{ borderBottom: "1px solid var(--color-surface-2)" }}
+              >
+                <div>
+                  <p
+                    className="text-xs font-mono"
+                    style={{ color: "var(--color-ink-tertiary)" }}
+                  >
+                    {receipt.invoice_number ||
+                      `#${receipt.saleId.slice(0, 8).toUpperCase()}`}
+                  </p>
+                  <h3
+                    className="text-base sm:text-lg font-semibold"
+                    style={{ color: "var(--color-ink-primary)" }}
+                  >
+                    Receipt preview
+                  </h3>
+                </div>
+                <div className="flex items-center gap-2 sm:gap-3">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="btn btn-primary btn-sm"
+                  >
+                    Print receipt
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPreview(false)}
+                    className="btn btn-icon"
+                    aria-label="Close preview"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+              <div
+                className="overflow-y-auto flex-1 p-3 sm:p-6"
+                style={{ background: "var(--color-surface-2)" }}
+              >
+                <div className="mx-auto w-full rounded-xl bg-white p-4 sm:p-8 shadow-sm border border-gray-200">
+                  <ReceiptDocument
+                    sale={printableSale}
+                    items={receiptItems}
+                    shop={shop}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
       {/* Hidden Printable Receipt */}
-      <ReceiptPrint
-        sale={{
-          id: receipt.saleId,
-          invoice_number: receipt.invoice_number,
-          total_amount: receipt.total,
-          payment_method: receipt.paymentMethod,
-          created_at: new Date().toISOString(),
-          staff_name: staffName,
-          amount_paid: receipt.amountPaid ?? receipt.total,
-          delivery_address: receipt.deliveryAddress ?? null,
-        }}
-        items={receiptItems}
-        shop={shop}
-      />
+      <ReceiptPrint sale={printableSale} items={receiptItems} shop={shop} />
     </div>
   );
 }

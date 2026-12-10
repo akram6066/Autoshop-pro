@@ -2,14 +2,63 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
+import { isSameScope } from "@/lib/query/client";
 import { getDb } from "@/lib/db/instance";
 import { enqueue } from "@/lib/sync/queue";
+import { extractMessage, friendlyError } from "@/lib/api/errors";
 import {
   variantSchema,
   variantUpdateSchema,
   parseOrThrow,
 } from "@/lib/validations/domain";
 import type { ProductVariant } from "@/types/app";
+import type { Json } from "@/types/database";
+
+// Stock is NOT part of a size edit: a quantity change is a ledger movement
+// (useRecordInventoryMovement -> record_inventory_movement). update_product_variant
+// refuses a quantity key, so the schema used here leaves it out.
+const variantDetailsUpdateSchema = variantUpdateSchema.omit({ quantity: true });
+
+export interface VariantDetailsUpdate {
+  size?: string;
+  sku?: string | null;
+  price?: number;
+  min_stock?: number;
+}
+
+/** True for a failure to reach the server (offline, DNS, fetch aborted). */
+export function isNetworkFailure(err: unknown): boolean {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return true;
+  const message =
+    typeof err === "object" && err !== null && "message" in err
+      ? String((err as { message?: unknown }).message ?? "")
+      : String(err ?? "");
+  return /failed to fetch|networkerror|network request failed|load failed/i.test(
+    message,
+  );
+}
+
+/** supabase-js returns { error }, but a dropped connection can also throw. */
+async function callRpc(
+  run: () => PromiseLike<{ data: unknown; error: unknown }>,
+): Promise<{ data: unknown; error: unknown }> {
+  try {
+    return await run();
+  } catch (err) {
+    return { data: null, error: err };
+  }
+}
+
+/**
+ * User-facing text for a variant RPC failure. The RPCs' own rule messages are
+ * written as "Invalid <thing>: <reason>"; the reason is what the person needs.
+ */
+export function variantErrorMessage(err: unknown, fallback: string): string {
+  const raw = extractMessage(err);
+  const m = raw ? /^Invalid [a-z ]+: (.+)$/i.exec(raw.trim()) : null;
+  if (m) return m[1].charAt(0).toUpperCase() + m[1].slice(1);
+  return friendlyError(err, fallback);
+}
 
 export const variantKeys = {
   byShop: (shopId: string) => ["variants", "shop", shopId] as const,
@@ -32,32 +81,29 @@ export function useShopVariants(shopId: string | null) {
         if (error) throw error;
         const variants = (data ?? []) as ProductVariant[];
 
-        const { getDb, getPendingDeductions } =
-          await import("@/lib/db/instance");
-        const pendingDeductions = await getPendingDeductions(
-          shopId!,
-          "variant",
-        );
-        const adjustedVariants = variants.map((v) => {
-          const deduction = pendingDeductions.get(v.id) || 0;
-          if (deduction !== 0) {
-            return { ...v, quantity: Math.max(0, v.quantity - deduction) };
-          }
-          return v;
-        });
-
-        // Seed local cache
-        const db = getDb();
-        await db.product_variants.bulkPut(adjustedVariants).catch(() => {});
-        return adjustedVariants;
+        // Pending local effects are applied (movements replayed one at a time)
+        // and the local cache seeded in ONE transaction with the queue read.
+        const { seedVariants } = await import("@/lib/db/instance");
+        return await seedVariants(shopId!, variants);
       } catch {
+        // Offline: the variants of THIS shop's products only (the local table holds every shop's
+        // retained rows and has no shop_id of its own, so the shop's product ids decide).
         const db = getDb();
-        return db.product_variants.toArray();
+        const shopProductIds = new Set(
+          (await db.products.where("shop_id").equals(shopId!).toArray()).map(
+            (p) => p.id,
+          ),
+        );
+        return (await db.product_variants.toArray()).filter((v) =>
+          shopProductIds.has(v.product_id),
+        );
       }
     },
     enabled: !!shopId,
     staleTime: 1000 * 60 * 2,
-    placeholderData: (prev) => prev ?? [],
+    // Same shop: keep the previous list while it refetches. Another shop: never show it.
+    placeholderData: (prev, prevQuery) =>
+      isSameScope(prevQuery, shopId) ? (prev ?? []) : [],
   });
 }
 
@@ -87,11 +133,15 @@ export function useProductVariants(productId: string | null) {
     },
     enabled: !!productId,
     staleTime: 1000 * 60 * 2,
-    placeholderData: (prev) => prev ?? [],
+    // Same product: keep the previous list while it refetches. Another product: never show it.
+    placeholderData: (prev, prevQuery) =>
+      isSameScope(prevQuery, productId) ? (prev ?? []) : [],
   });
 }
 
-// Batch-create variants for a product — with offline fallback.
+// Batch-create variants for a product - with offline fallback.
+// Goes through create_product_variants (all-or-nothing, SECURITY DEFINER, checks
+// shop membership itself); only a failure to reach the server is queued.
 export function useCreateVariants(shopId: string | null) {
   const qc = useQueryClient();
   const supabase = createClient();
@@ -125,14 +175,16 @@ export function useCreateVariants(shopId: string | null) {
         created_at: now,
       }));
 
-      const { error } = await supabase
-        .from("product_variants")
-        .insert(rows)
-        .select();
+      const { error } = await callRpc(() =>
+        supabase.rpc("create_product_variants", {
+          p_variants: rows as unknown as Json,
+        }),
+      );
 
       const db = getDb();
 
       if (error) {
+        if (!isNetworkFailure(error)) throw error;
         // Offline: persist locally and queue for sync
         await db.product_variants.bulkPut(rows);
         if (shopId) {
@@ -156,6 +208,17 @@ export function useCreateVariants(shopId: string | null) {
   });
 }
 
+/** Shown instead of queueing: editing or deleting a size needs a connection. */
+export const VARIANT_OFFLINE_MESSAGE =
+  "You are offline. Sizes can only be edited or deleted while you are online.";
+
+// Edit a size's details (size, SKU, price, minimum stock) through
+// update_product_variant. ONLINE-ONLY: there is no queue command for it and
+// nothing is applied locally before the server answers; a failure to reach the
+// server is reported and nothing changes. Only an owner can change a price (the
+// function enforces it). Quantity is deliberately not accepted here: a stock
+// change is a ledger movement (useRecordInventoryMovement), which has its own
+// offline queue.
 export function useUpdateVariant(shopId: string | null) {
   const qc = useQueryClient();
   const supabase = createClient();
@@ -168,20 +231,32 @@ export function useUpdateVariant(shopId: string | null) {
     }: {
       variantId: string;
       productId: string;
-      updates: Partial<
-        Pick<
-          ProductVariant,
-          "size" | "sku" | "price" | "quantity" | "min_stock"
-        >
-      >;
+      updates: VariantDetailsUpdate;
     }) => {
-      const validated = parseOrThrow(variantUpdateSchema, updates);
-      const { error } = await supabase
-        .from("product_variants")
-        .update(validated)
-        .eq("id", variantId);
-      if (error) throw error;
-      return { variantId, productId };
+      const parsed = parseOrThrow(variantDetailsUpdateSchema, updates);
+      const changes = Object.fromEntries(
+        Object.entries(parsed).filter(([, v]) => v !== undefined),
+      );
+      if (Object.keys(changes).length === 0) {
+        return { variantId, productId, changed: false };
+      }
+
+      const { error } = await callRpc(() =>
+        supabase.rpc("update_product_variant", {
+          p_variant_id: variantId,
+          p_changes: changes as Json,
+        }),
+      );
+      if (error) {
+        if (isNetworkFailure(error)) throw new Error(VARIANT_OFFLINE_MESSAGE);
+        throw error;
+      }
+
+      // The server accepted it: only now refresh the local cache copy.
+      await getDb()
+        .product_variants.update(variantId, changes as Partial<ProductVariant>)
+        .catch(() => {});
+      return { variantId, productId, changed: true };
     },
     onSuccess: (_, { productId }) => {
       qc.invalidateQueries({ queryKey: variantKeys.byProduct(productId) });
@@ -191,6 +266,9 @@ export function useUpdateVariant(shopId: string | null) {
   });
 }
 
+// Delete a size through delete_product_variant (owner only; refused while the
+// size has stock or sales / return / transfer history). ONLINE-ONLY, like the
+// edit above: no queue command, no optimistic local delete.
 export function useDeleteVariant(shopId: string | null) {
   const qc = useQueryClient();
   const supabase = createClient();
@@ -203,12 +281,19 @@ export function useDeleteVariant(shopId: string | null) {
       variantId: string;
       productId: string;
     }) => {
-      const { error } = await supabase
-        .from("product_variants")
-        .delete()
-        .eq("id", variantId);
-      if (error) throw error;
-      return { variantId, productId };
+      const { data, error } = await callRpc(() =>
+        supabase.rpc("delete_product_variant", { p_variant_id: variantId }),
+      );
+      if (error) {
+        if (isNetworkFailure(error)) throw new Error(VARIANT_OFFLINE_MESSAGE);
+        throw error;
+      }
+
+      // The server accepted it (false = it was already gone): drop the cached row.
+      await getDb()
+        .product_variants.delete(variantId)
+        .catch(() => {});
+      return { variantId, productId, deleted: data !== false };
     },
     onSuccess: (_, { productId }) => {
       qc.invalidateQueries({ queryKey: variantKeys.byProduct(productId) });

@@ -88,6 +88,11 @@ const { removeSpy } = vi.hoisted(() => ({
   removeSpy: vi.fn(async () => undefined),
 }));
 
+// The permission editor has its own tests and needs a QueryClient; this file is about removal only.
+vi.mock("@/app/(shop)/settings/_components/StaffPermissionsEditor", () => ({
+  StaffPermissionsEditor: () => null,
+}));
+
 vi.mock("@/hooks/useTeam", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/hooks/useTeam")>();
   return {

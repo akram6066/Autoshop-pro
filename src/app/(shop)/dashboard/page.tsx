@@ -11,40 +11,48 @@ import { formatDate } from "@/lib/utils";
 import { useAuthStore } from "@/stores/authStore";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { useSubscription } from "@/hooks/useSubscription";
+import { useShopLimits } from "@/hooks/useShopLimits";
+import { FREE_PLAN_LIMITS } from "@/lib/plans";
 import { useTeam } from "@/hooks/useTeam";
-import type { LowStockProduct, Product, ProductVariant } from "@/types/app";
+import { useLowStockProducts } from "@/hooks/useLowStockProducts";
+import type { Product, ProductVariant } from "@/types/app";
 import DashboardSkeleton from "./loading";
 import { SubscriptionBanner } from "./_components/SubscriptionBanner";
 import { LimitSummaryBanner } from "./_components/LimitSummaryBanner";
 import { PlanBadge } from "./_components/PlanBadge";
-import { ShopsGrid } from "./_components/ShopsGrid";
-import type { ShopRow } from "./_components/ShopsGrid";
 import { KPICards } from "./_components/KPICards";
 import { LowStockTable } from "./_components/LowStockTable";
 import { PendingOrdersTable } from "./_components/PendingOrdersTable";
 import type { PendingOrder } from "./_components/PendingOrdersTable";
 
-function countInventoryUnits(
+interface InventoryTotals {
+  /** Distinct products (brands/items), not sizes. */
+  products: number;
+  /** Total pieces in stock: variant quantities when a product has sizes, else its own quantity. */
+  units: number;
+}
+
+const NO_INVENTORY: InventoryTotals = { products: 0, units: 0 };
+
+function summarizeInventory(
   products: Array<Pick<Product, "id" | "quantity">>,
   variants: Array<Pick<ProductVariant, "product_id" | "quantity">>,
-) {
-  const variantsByProduct = new Map<string, number[]>();
-
+): InventoryTotals {
+  const unitsByVariantProduct = new Map<string, number>();
   for (const variant of variants) {
-    const quantities = variantsByProduct.get(variant.product_id) ?? [];
-    quantities.push(Number(variant.quantity) || 0);
-    variantsByProduct.set(variant.product_id, quantities);
+    unitsByVariantProduct.set(
+      variant.product_id,
+      (unitsByVariantProduct.get(variant.product_id) ?? 0) +
+        (Number(variant.quantity) || 0),
+    );
   }
 
-  return products.reduce((total, product) => {
-    const variantQuantities = variantsByProduct.get(product.id);
-
-    if (variantQuantities?.length) {
-      return total + variantQuantities.reduce((sum, qty) => sum + qty, 0);
-    }
-
-    return total + (Number(product.quantity) || 0);
-  }, 0);
+  let units = 0;
+  for (const product of products) {
+    units +=
+      unitsByVariantProduct.get(product.id) ?? (Number(product.quantity) || 0);
+  }
+  return { products: products.length, units };
 }
 
 function DashboardContent() {
@@ -54,6 +62,7 @@ function DashboardContent() {
   const activeShopId = useAuthStore((s) => s.shopId) ?? shopsList[0]?.id;
   const { isOnline } = useOnlineStatus();
   const { sub, subLoading } = useSubscription();
+  const { limits } = useShopLimits();
 
   // Live date tracking with automatic midnight rollover detection
   const [currentDate, setCurrentDate] = useState(() => new Date());
@@ -125,26 +134,8 @@ function DashboardContent() {
     staleTime: 30000,
   });
 
-  // React Query: Supabase low stock products (filtered against active non-archived products)
-  const { data: onlineLowStock, isLoading: lowStockLoading } = useQuery({
-    queryKey: ["dashboard-low-stock", activeShopId],
-    queryFn: async () => {
-      const supabase = createClient();
-      const [rpcRes, activeProducts] = await Promise.all([
-        supabase.rpc("get_low_stock_products", {
-          p_shop_id: activeShopId!,
-        }),
-        fetchAllProducts(supabase, activeShopId!),
-      ]);
-      if (rpcRes.error) throw rpcRes.error;
-      const activeIds = new Set(activeProducts.map((p) => p.id));
-      return ((rpcRes.data ?? []) as LowStockProduct[]).filter((item) =>
-        activeIds.has(item.id),
-      );
-    },
-    enabled: isOnline && !!activeShopId,
-    staleTime: 60000,
-  });
+  const { items: lowStock, isLoading: lowStockLoading } =
+    useLowStockProducts(activeShopId);
 
   // React Query: Supabase pending purchase orders
   const { data: onlinePOs, isLoading: posLoading } = useQuery({
@@ -155,7 +146,7 @@ function DashboardContent() {
         .from("purchase_orders")
         .select("id, supplier_name, status, created_at")
         .eq("shop_id", activeShopId!)
-        .in("status", ["draft", "partial"])
+        .in("status", ["draft", "ordered", "partial"])
         .order("created_at", { ascending: false })
         .limit(5);
       if (error) throw error;
@@ -195,7 +186,7 @@ function DashboardContent() {
       const counts = await Promise.all(
         shopIds.map(async (id) => {
           const products = await fetchAllProducts(supabase, id);
-          if (products.length === 0) return [id, 0] as const;
+          if (products.length === 0) return [id, NO_INVENTORY] as const;
           const productIds = products.map((p) => p.id);
           const { data: variants } = await supabase
             .from("product_variants")
@@ -204,7 +195,7 @@ function DashboardContent() {
 
           return [
             id,
-            countInventoryUnits(
+            summarizeInventory(
               products,
               (variants as Pick<ProductVariant, "product_id" | "quantity">[]) ??
                 [],
@@ -237,16 +228,6 @@ function DashboardContent() {
       })
       .toArray();
   }, [activeShopId, todayStart, todayEnd]);
-
-  const localLowStock = useLiveQuery(async () => {
-    if (!activeShopId) return [];
-    const db = getDb();
-    return db.products
-      .where("shop_id")
-      .equals(activeShopId)
-      .filter((p) => !p.is_archived && p.quantity <= p.min_stock)
-      .toArray();
-  }, [activeShopId]);
 
   const localPOs = useLiveQuery(async () => {
     if (!activeShopId) return [];
@@ -284,7 +265,7 @@ function DashboardContent() {
         const variants = (await db.product_variants.toArray()).filter((v) =>
           productIds.has(v.product_id),
         );
-        return [id, countInventoryUnits(products, variants)] as const;
+        return [id, summarizeInventory(products, variants)] as const;
       }),
     );
     return Object.fromEntries(counts);
@@ -302,16 +283,14 @@ function DashboardContent() {
     }
     const onlineValid = onlineTodaySales.filter((s) => s.status !== "voided");
     const onlineIds = new Set(onlineValid.map((s) => s.id));
-    const localPending = validLocal.filter((s) => !onlineIds.has(s.id));
+    // Only unsynced local sales are "pending". A synced local sale that is
+    // absent from the online list was voided (or otherwise excluded) on the
+    // server and must not be resurrected from the cache.
+    const localPending = validLocal.filter(
+      (s) => !s.synced && !onlineIds.has(s.id),
+    );
     return [...onlineValid, ...localPending];
   }, [isOnline, onlineTodaySales, localTodaySales]);
-
-  const lowStock = useMemo(() => {
-    if (!isOnline || !onlineLowStock) {
-      return (localLowStock as LowStockProduct[]) ?? [];
-    }
-    return onlineLowStock;
-  }, [isOnline, onlineLowStock, localLowStock]);
 
   const pendingOrders = useMemo(() => {
     if (!isOnline || !onlinePOs) {
@@ -346,11 +325,11 @@ function DashboardContent() {
   // Handle initial IndexedDB / query loading state
   const isDataLoading =
     localTodaySales === undefined ||
-    localLowStock === undefined ||
     localPOs === undefined ||
     localProductCounts === undefined ||
+    lowStockLoading ||
     subLoading ||
-    (isOnline && (salesLoading || lowStockLoading || posLoading));
+    (isOnline && (salesLoading || posLoading));
 
   if (isDataLoading) {
     return <DashboardSkeleton />;
@@ -358,15 +337,9 @@ function DashboardContent() {
 
   if (!user || !profile || !activeShopId) return null;
 
-  const shops: ShopRow[] = shopsList.map((m) => ({
-    id: m.id,
-    name: m.name,
-    address: m.address,
-    created_at: m.created_at,
-    role: m.role,
-    productCount: countMap[m.id] ?? 0,
-    isActive: m.id === activeShopId,
-  }));
+  const activeShopMeta = shopsList.find((m) => m.id === activeShopId);
+  const activeShopName = activeShopMeta?.name;
+  const activeProductCount = (countMap[activeShopId] ?? NO_INVENTORY).products;
 
   const orderCount = todaySales.length;
   const totalRevenue = todaySales.reduce(
@@ -374,22 +347,26 @@ function DashboardContent() {
     0,
   );
 
-  const activeShop = shops.find((s) => s.id === activeShopId);
   const isOwner = shopsList.some((r) => r.role === "owner");
 
   // Subscription banner logic
+  // Paid plans only (trials have their own banner). Shown when the plan has ended, or is
+  // within a week of ending, so the owner can renew before limits drop to Free.
   const subActive = sub ? sub.isActive : false;
   const subDays = sub ? sub.daysLeft : 0;
-  const showBanner =
-    isOwner &&
-    sub &&
-    !sub.isAdminOverride &&
-    sub.status !== "free" &&
-    sub.status !== "trial" &&
-    sub.status !== "active";
-  const bannerUrgent = showBanner && (!subActive || subDays <= 5);
+  const isPaidPlan = !!sub && sub.plan.priceKes > 0 && !sub.isAdminOverride;
+  const planEnded =
+    isPaidPlan && sub.status !== "trial" && sub.status !== "free" && !subActive;
+  const planEnding =
+    isPaidPlan &&
+    (sub.status === "active" || sub.status === "cancelled") &&
+    subActive &&
+    (subDays <= 7 || !!sub.inGrace);
+  const showBanner = isOwner && (planEnded || planEnding);
+  const bannerUrgent =
+    showBanner && (planEnded || subDays <= 3 || !!sub?.inGrace);
 
-  const showLimitBanner = isOwner && sub && !sub.isAdminOverride;
+  const showLimitBanner = isOwner && !!limits;
 
   const hour = currentDate.getHours();
   const greeting =
@@ -423,7 +400,7 @@ function DashboardContent() {
           </Link>
           <Link
             href="/pos"
-            className="flex-1 sm:flex-none text-center px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white font-bold rounded-xl transition-colors shadow-[0_0_15px_rgba(99,102,241,0.3)] text-sm"
+            className="flex-1 sm:flex-none text-center px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl transition-colors shadow-[0_0_15px_rgba(59,110,245,0.3)] text-sm"
           >
             New Sale
           </Link>
@@ -436,6 +413,10 @@ function DashboardContent() {
           subActive={subActive}
           subDays={subDays}
           bannerUrgent={!!bannerUrgent}
+          inGrace={!!sub?.inGrace}
+          planName={sub!.plan.displayName}
+          priceKes={sub!.plan.priceKes}
+          freeLimitsText={`${FREE_PLAN_LIMITS.maxShops} shop, ${FREE_PLAN_LIMITS.maxProductsPerShop} products, ${FREE_PLAN_LIMITS.maxStaffPerShop} staff`}
         />
       )}
 
@@ -443,29 +424,27 @@ function DashboardContent() {
       {showLimitBanner && (
         <LimitSummaryBanner
           products={{
-            current: activeShop?.productCount ?? 0,
-            max: sub!.plan.maxProductsPerShop,
+            current: activeProductCount,
+            max: limits!.maxProductsPerShop,
           }}
           sales={{
             current: monthlySalesCount,
-            max: sub!.plan.maxSalesPerMonth,
+            max: limits!.maxSalesPerMonth,
           }}
-          staff={{ current: staffCount, max: sub!.plan.maxStaffPerShop }}
+          staff={{ current: staffCount, max: limits!.maxStaffPerShop }}
         />
       )}
 
-      {/* All shops — only shown when user has more than one */}
-      {shops.length > 1 && <ShopsGrid shops={shops} />}
-
       {/* Today KPIs */}
       <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-ink-secondary)] mb-4 mt-2">
-        Today — {activeShop?.name}
+        Today — {activeShopName}
       </p>
       <KPICards
         totalRevenue={totalRevenue}
         orderCount={orderCount}
         lowStockCount={lowStock.length}
-        productCount={countMap[activeShopId] ?? 0}
+        productCount={(countMap[activeShopId] ?? NO_INVENTORY).products}
+        unitCount={(countMap[activeShopId] ?? NO_INVENTORY).units}
       />
 
       {/* Low stock table */}

@@ -7,6 +7,7 @@ type CartItem = ComponentProps<typeof CartRow>["item"];
 
 interface Props {
   items: CartItem[];
+  roomMap?: Map<string, string>;
   onQtyChange: (cartKey: string, qty: number) => void;
   onRemove: (cartKey: string) => void;
   onPriceEdit: (cartKey: string, price: number, reason: string) => void;
@@ -14,6 +15,7 @@ interface Props {
 
 export function CartItemList({
   items,
+  roomMap,
   onQtyChange,
   onRemove,
   onPriceEdit,
@@ -44,19 +46,25 @@ export function CartItemList({
 
   return (
     <div>
-      {items.map((item) => (
-        <CartRow
-          key={item.cartKey}
-          item={item}
-          onQtyChange={(qty) => onQtyChange(item.cartKey, qty)}
-          onRemove={() => onRemove(item.cartKey)}
-          onPriceEdit={(price, reason) =>
-            onPriceEdit(item.cartKey, price, reason)
-          }
-        />
-      ))}
+      {items.map((item) => {
+        const resolvedRoomId =
+          item.roomId !== undefined ? item.roomId : item.product.room_id;
+        const resolvedRoomName =
+          item.roomName ??
+          (resolvedRoomId ? (roomMap?.get(resolvedRoomId) ?? null) : null);
+        return (
+          <CartRow
+            key={item.cartKey}
+            item={item}
+            roomName={resolvedRoomName}
+            onQtyChange={(qty) => onQtyChange(item.cartKey, qty)}
+            onRemove={() => onRemove(item.cartKey)}
+            onPriceEdit={(price, reason) =>
+              onPriceEdit(item.cartKey, price, reason)
+            }
+          />
+        );
+      })}
     </div>
   );
 }
-
-

@@ -42,13 +42,30 @@ export function SubActions({
   const [days, setDays] = useState(30);
   const [months, setMonths] = useState(1);
   const [selectedPlan, setSelectedPlan] = useState(paidPlans[0]?.name ?? "pro");
+  const [error, setError] = useState<string | null>(null);
+
+  function runAction(
+    fn: () => Promise<{ ok: boolean; error?: string }>,
+    clearNotes = false,
+  ) {
+    setError(null);
+    startTransition(async () => {
+      try {
+        const res = await fn();
+        if (res.ok) {
+          setModal(null);
+          if (clearNotes) setNotes("");
+        } else {
+          setError(res.error ?? "Action failed.");
+        }
+      } catch {
+        setError("Request failed. Reload the page and try again.");
+      }
+    });
+  }
 
   function handleGrant() {
-    startTransition(async () => {
-      await grantFreeAccess(userId, notes);
-      setModal(null);
-      setNotes("");
-    });
+    runAction(() => grantFreeAccess(userId, notes), true);
   }
 
   function handleRevoke() {
@@ -58,28 +75,19 @@ export function SubActions({
       )
     )
       return;
-    startTransition(() => revokeAccess(userId));
+    runAction(() => revokeAccess(userId));
   }
 
   function handleExtend() {
-    startTransition(async () => {
-      await extendTrial(userId, days);
-      setModal(null);
-    });
+    runAction(() => extendTrial(userId, days));
   }
 
   function handleActivate() {
-    startTransition(async () => {
-      await activatePlan(userId, selectedPlan, months);
-      setModal(null);
-    });
+    runAction(() => activatePlan(userId, selectedPlan, months));
   }
 
   function handleExtendSub() {
-    startTransition(async () => {
-      await extendSubscription(userId, months);
-      setModal(null);
-    });
+    runAction(() => extendSubscription(userId, months));
   }
 
   return (
@@ -153,6 +161,11 @@ export function SubActions({
           </button>
         )}
       </div>
+      {error && (
+        <p style={{ fontSize: "0.75rem", color: "#dc2626", marginTop: 4 }}>
+          {error}
+        </p>
+      )}
 
       {modal === "grant" && (
         <GrantFreeModal

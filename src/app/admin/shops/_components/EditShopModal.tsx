@@ -35,6 +35,7 @@ interface Props {
   name: string;
   address: string;
   pending: boolean;
+  error?: string | null;
   onNameChange: (v: string) => void;
   onAddressChange: (v: string) => void;
   onSave: () => void;
@@ -46,6 +47,7 @@ export function EditShopModal({
   name,
   address,
   pending,
+  error,
   onNameChange,
   onAddressChange,
   onSave,
@@ -173,6 +175,24 @@ export function EditShopModal({
             onKeyDown={(e) => e.key === "Enter" && onSave()}
           />
         </div>
+
+        {error && (
+          <p
+            role="alert"
+            style={{
+              fontSize: "0.8125rem",
+              color: "#991b1b",
+              background: "#fef2f2",
+              border: "1px solid #fca5a5",
+              borderRadius: 10,
+              padding: "10px 14px",
+              margin: "0 0 18px",
+              lineHeight: 1.5,
+            }}
+          >
+            {error}
+          </p>
+        )}
 
         {/* Divider */}
         <div

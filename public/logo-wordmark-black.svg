@@ -1,12 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 60" fill="none">
-  
-  <g transform="translate(4 6)">
-    <rect x="14" y="6" width="28" height="28" rx="5" fill="none" stroke="#0b0d12" stroke-width="2"></rect>
-    <rect x="6" y="14" width="28" height="28" rx="5" fill="#0b0d12"></rect>
-    <rect x="11" y="22" width="18" height="2.4" rx="1.2" fill="#ffffff"></rect>
-    <rect x="11" y="28" width="11" height="2.4" rx="1.2" fill="#ffffff"></rect>
-    <rect x="11" y="34" width="14" height="2.4" rx="1.2" fill="#ffffff"></rect>
-  </g>
-  <text x="64" y="42" font-family="Geist, Inter, system-ui, -apple-system, sans-serif" font-size="28" font-weight="500" letter-spacing="-0.7" fill="#0b0d12">AutoShop</text>
-  <text x="204" y="24" font-family="Geist, Inter, system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#0b0d12">Pro</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 218.4 48" width="218.4" height="48" role="img" aria-label="Kazivida logo"><title>Kazivida logo</title><g transform="translate(-6.88,-3.44) scale(0.86)"><rect x="8" y="12" width="12" height="48" fill="#0B0D12"/><polygon points="24,34.0 24,21.0 41.0,4.0 41.0,17.0" fill="#0B0D12"/><polygon points="24,38.0 24,51.0 33.0,60.0 33.0,47.0" fill="#0B0D12"/></g><clipPath id="h"><rect x="-2" y="0" width="284.8" height="40"/></clipPath><g transform="translate(44.3,11.6) scale(0.62)"><g clip-path="url(#h)" fill="none" stroke="#0B0D12" stroke-width="6.4" stroke-linejoin="miter" stroke-miterlimit="10"><g transform="translate(0,0)"><path d="M3.2 0V40M32 -2L3.2 26.8M13 17L33 42"/></g><g transform="translate(41,0)"><path d="M1 42L19 -2L37 42M8 27H30" /></g><g transform="translate(85,0)"><polygon stroke="none" fill="#0B0D12" points="0,0 30,0 30,6.4 8,33.6 30,33.6 30,40 0,40 0,33.6 22,6.4 0,6.4"/></g><g transform="translate(124,0)"><path d="M3.2 0V40"/></g><g transform="translate(138.4,0)"><path d="M1 -2L19 42L37 -2"/></g><g transform="translate(184.4,0)"><path d="M3.2 0V40"/></g><g transform="translate(200.8,0)"><path d="M3.2 3.2H15A16.8 16.8 0 0 1 15 36.8H3.2Z"/></g><g transform="translate(242.8,0)"><path d="M1 42L19 -2L37 42M8 27H30" /></g></g></g></svg>

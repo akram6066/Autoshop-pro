@@ -13,19 +13,42 @@ export function RestoreShopButton({
   shopName: string;
 }) {
   const [modal, setModal] = useState<"restore" | "destroy" | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   function handleRestore() {
+    setError(null);
     startTransition(async () => {
-      await restoreShop(shopId);
-      setModal(null);
+      try {
+        const result = await restoreShop(shopId);
+        if (result.ok) {
+          setModal(null);
+        } else {
+          setError(result.message);
+        }
+      } catch {
+        setError(
+          "Your admin session may have expired or the request failed. Reload the page and try again.",
+        );
+      }
     });
   }
 
-  function handleDestroy() {
+  function handleDestroy(confirmName: string, reason: string) {
+    setError(null);
     startTransition(async () => {
-      await permanentlyDeleteShop(shopId);
-      setModal(null);
+      try {
+        const result = await permanentlyDeleteShop(shopId, confirmName, reason);
+        if (result.ok) {
+          setModal(null);
+        } else {
+          setError(result.message); // keep the modal open so the admin can read it
+        }
+      } catch {
+        setError(
+          "Your admin session may have expired or the request failed. Reload the page and try again.",
+        );
+      }
     });
   }
 
@@ -87,8 +110,13 @@ export function RestoreShopButton({
         <RestoreModal
           shopName={shopName}
           pending={pending}
+          error={error}
           onRestore={handleRestore}
-          onClose={() => !pending && setModal(null)}
+          onClose={() => {
+            if (pending) return;
+            setError(null);
+            setModal(null);
+          }}
         />
       )}
 
@@ -96,8 +124,13 @@ export function RestoreShopButton({
         <DestroyModal
           shopName={shopName}
           pending={pending}
+          error={error}
           onDestroy={handleDestroy}
-          onClose={() => !pending && setModal(null)}
+          onClose={() => {
+            if (pending) return;
+            setError(null);
+            setModal(null);
+          }}
         />
       )}
     </>

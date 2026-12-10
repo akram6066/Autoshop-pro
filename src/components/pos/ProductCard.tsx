@@ -4,6 +4,8 @@ import { useState } from "react";
 import { formatCurrency } from "@/lib/utils";
 import type { ProductLocation } from "@/hooks/useInventoryLevels";
 import type { Product } from "@/types/app";
+import { isUnpriced } from "@/lib/pos/unpriced";
+import { UnpricedBadge } from "./UnpricedBadge";
 
 const DEFAULT_CATEGORY_COLORS: Record<string, string> = {
   tire: "var(--color-brand-50)",
@@ -21,12 +23,14 @@ export function ProductCard({
   product,
   hasVariants = false,
   locations = [],
+  highlightLocation = false,
   onAdd,
   onShowCustomer,
 }: {
   product: Product;
   hasVariants?: boolean;
   locations?: ProductLocation[];
+  highlightLocation?: boolean;
   onAdd: () => void;
   onShowCustomer?: () => void;
 }) {
@@ -115,6 +119,7 @@ export function ProductCard({
                 Out
               </span>
             )}
+            {!hasVariants && isUnpriced(product.price) && <UnpricedBadge />}
           </div>
 
           <div className="flex items-center gap-1">
@@ -193,6 +198,7 @@ export function ProductCard({
           >
             {locations.map((loc) => {
               const isMulti = locations.length > 1;
+              const isHighlighted = isMulti || highlightLocation;
               const showLocationQty =
                 isMulti || (hasVariants && loc.quantity > 0);
               return (
@@ -200,14 +206,14 @@ export function ProductCard({
                   key={loc.roomId}
                   className="inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-md text-[11px] font-medium leading-tight"
                   style={{
-                    background: isMulti
+                    background: isHighlighted
                       ? "var(--color-badge-blue-bg)"
                       : "var(--color-badge-neutral-bg)",
-                    color: isMulti
+                    color: isHighlighted
                       ? "var(--color-badge-blue-text)"
                       : "var(--color-badge-neutral-text)",
                     border: `1px solid ${
-                      isMulti
+                      isHighlighted
                         ? "var(--color-badge-blue-border)"
                         : "var(--color-badge-neutral-border)"
                     }`,

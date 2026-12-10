@@ -39,11 +39,11 @@ export function InventoryFilters({
       />
 
       {/* Filters row on mobile, grouped on desktop */}
-      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+      <div className="flex flex-wrap md:flex-nowrap items-center gap-2">
         {/* Room filter */}
         <select
           className="input flex-1 sm:w-auto"
-          style={{ minWidth: 120 }}
+          style={{ minWidth: 160, textOverflow: "ellipsis" }}
           value={roomFilter}
           onChange={(e) => onRoomFilterChange(e.target.value)}
         >
@@ -75,7 +75,7 @@ export function InventoryFilters({
         {/* Sort */}
         <select
           className="input flex-1 sm:w-auto"
-          style={{ minWidth: 110 }}
+          style={{ minWidth: 140 }}
           value={sortBy}
           onChange={(e) =>
             onSortByChange(e.target.value as "name" | "qty" | "price")

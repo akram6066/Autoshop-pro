@@ -1,19 +1,18 @@
 "use client";
 import { useState, useRef } from "react";
 import { toast } from "sonner";
-import { createClient } from "@/lib/supabase/client";
 import { useAuthStore, selectShopId } from "@/stores/authStore";
 import {
   useRooms,
   useCreateRoom,
   useUpdateRoom,
   useDeleteRoom,
+  checkRoomDeletable,
 } from "@/hooks/useRooms";
 import type { Room } from "@/types/app";
 import { friendlyError } from "@/lib/api/errors";
 
 export function RoomsSection() {
-  const supabase = createClient();
   const shopId = useAuthStore(selectShopId);
   const { data: rooms = [] } = useRooms(shopId);
   const { mutateAsync: createRoom, isPending: isCreating } =
@@ -61,16 +60,27 @@ export function RoomsSection() {
   async function handleDelete(roomId: string) {
     if (!shopId) return;
     setMsg("");
-    const { count } = await supabase
-      .from("products")
-      .select("id", { count: "exact", head: true })
-      .eq("room_id", roomId)
-      .eq("is_archived", false);
-    if ((count ?? 0) > 0) {
-      setMsg(
-        `Cannot delete — ${count} product(s) in this location. Move them first.`,
+    // Soft pre-check for a friendlier message. The database refuses to delete a
+    // location that holds stock whatever this says (and whatever it fails to read).
+    try {
+      const { stockLines, defaultFor } = await checkRoomDeletable(
+        shopId,
+        roomId,
       );
-      return;
+      if ((stockLines ?? 0) > 0) {
+        setMsg(
+          `Cannot delete — this location still holds stock (${stockLines} item line(s), archived products included). Move it to another location or adjust it to 0 first.`,
+        );
+        return;
+      }
+      if ((defaultFor ?? 0) > 0) {
+        setMsg(
+          `Cannot delete — ${defaultFor} product(s), archived ones included, use this as their default location. Change their location first.`,
+        );
+        return;
+      }
+    } catch {
+      // Pre-check unavailable: the delete below decides.
     }
     try {
       await deleteRoom({ roomId });

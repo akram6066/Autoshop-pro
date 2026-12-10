@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
+import { useAuthStore } from "@/stores/authStore";
 import type { TeamMember } from "@/types/app";
 
 export const teamKeys = {
@@ -90,9 +91,12 @@ export function useRemoveStaffFromShop() {
 
 export function useInvites() {
   const supabase = createClient();
+  // The invitations are the SIGNED-IN USER'S (matched on their e-mail), so the key carries the
+  // user. Prefix invalidation of ["shop-invites"] still matches.
+  const userId = useAuthStore((s) => s.userId);
 
   return useQuery({
-    queryKey: ["shop-invites"],
+    queryKey: ["shop-invites", userId ?? "unknown-user"],
     queryFn: async () => {
       const {
         data: { user },
@@ -103,6 +107,9 @@ export function useInvites() {
         .from("shop_invites")
         .select("*, shop:shops(name)")
         .eq("status", "pending")
+        // Expired invitations are hidden by the database (RLS policy
+        // "users can view own invites" requires expires_at > now(), migration
+        // 20261126133000), so no device clock is involved here.
         .eq("email", user.email);
       if (error) throw error;
       return data;

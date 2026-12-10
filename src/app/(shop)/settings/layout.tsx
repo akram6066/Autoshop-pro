@@ -52,7 +52,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
           </div>
         )}
 
-        <main className="w-full">{children}</main>
+        <div className="w-full">{children}</div>
       </div>
     </OwnerGuard>
   );

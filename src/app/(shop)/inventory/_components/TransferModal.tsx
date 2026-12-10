@@ -3,11 +3,19 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { useAuthStore, selectShopId, selectShops } from "@/stores/authStore";
-import { useTransferStock, useTransferPreview } from "@/hooks/useProducts";
+import {
+  useProducts,
+  useTransferStock,
+  useTransferPreview,
+} from "@/hooks/useProducts";
 import { useRooms } from "@/hooks/useRooms";
 import { useShopVariants } from "@/hooks/useVariants";
 import { useInventoryLevels, useLevelIndex } from "@/hooks/useInventoryLevels";
-import { TRANSFER_REASON_MAX_LENGTH } from "@/lib/validations/transfers";
+import {
+  TRANSFER_REASON_MAX_LENGTH,
+  resolveTransferTimestamp,
+  toLocalDateTimeInputValue,
+} from "@/lib/validations/transfers";
 import { friendlyError } from "@/lib/api/errors";
 
 interface SelectOption {
@@ -162,10 +170,15 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
   const [destRoomId, setDestRoomId] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [reason, setReason] = useState("");
-  const [transferDate, setTransferDate] = useState(
-    () => new Date().toISOString().split("T")[0],
+  const [transferDateTime, setTransferDateTime] = useState(() =>
+    toLocalDateTimeInputValue(new Date()),
   );
+  const [maxDateTime, setMaxDateTime] = useState(() =>
+    toLocalDateTimeInputValue(new Date()),
+  );
+  const [isDateTimeEdited, setIsDateTimeEdited] = useState(false);
 
+  const { data: allProducts = [] } = useProducts(currentShopId);
   const { data: currentRooms = [] } = useRooms(currentShopId);
   const { data: destRooms = [], isLoading: isDestRoomsLoading } =
     useRooms(destShopId);
@@ -175,15 +188,32 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
     useInventoryLevels(currentShopId);
   const levelIndex = useLevelIndex(levels);
 
+  const fullProduct = allProducts.find((p) => p.id === product.id);
   const productVariants = variants.filter((v) => v.product_id === product.id);
   const effectiveVariantId =
     productVariants.length > 0 ? variantId || productVariants[0].id : null;
+  const selectedVariant = effectiveVariantId
+    ? (productVariants.find((v) => v.id === effectiveVariantId) ?? null)
+    : null;
 
   const roomName = (id: string) =>
     currentRooms.find((r) => r.id === id)?.name ?? "Unknown location";
-  const sources = levelIndex
+  const levelSources = levelIndex
     .roomsFor(product.id, effectiveVariantId)
     .filter((s) => currentRooms.some((r) => r.id === s.roomId));
+  const fallbackPrimaryQty = effectiveVariantId
+    ? (selectedVariant?.quantity ?? 0)
+    : (fullProduct?.quantity ?? 0);
+  const sources =
+    levelSources.length > 0
+      ? levelSources
+      : !levelIndex.hasAnyStock(product.id) &&
+          product.room_id &&
+          currentRooms.some((r) => r.id === product.room_id) &&
+          fallbackPrimaryQty > 0
+        ? [{ roomId: product.room_id, quantity: fallbackPrimaryQty }]
+        : [];
+
   const effectiveFromRoomId = sources.some((s) => s.roomId === fromRoomId)
     ? fromRoomId
     : (sources[0]?.roomId ?? "");
@@ -204,7 +234,7 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
   const qtyValid = Number.isInteger(qty) && qty >= 1 && qty <= available;
 
   const { data: preview, isLoading: isPreviewLoading } = useTransferPreview(
-    !isSameShop && effectiveFromRoomId && effectiveDestRoomId
+    effectiveFromRoomId && effectiveDestRoomId && destShopId
       ? {
           sourceProductId: product.id,
           variantId: effectiveVariantId,
@@ -214,10 +244,67 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
         }
       : null,
   );
-  const structureConflict = preview?.dest_structure_conflict === true;
+  const structureConflict =
+    !isSameShop && preview?.dest_structure_conflict === true;
 
+  const localDestAvailable =
+    isSameShop && effectiveDestRoomId
+      ? levels
+          .filter(
+            (l) =>
+              l.product_id === product.id &&
+              l.room_id === effectiveDestRoomId &&
+              l.variant_id === effectiveVariantId,
+          )
+          .reduce((sum, l) => sum + Math.max(0, l.quantity), 0)
+      : 0;
+
+  const srcBefore =
+    preview && preview.same_shop ? preview.available : available;
+  const destBefore =
+    preview && preview.same_shop && preview.dest_available !== undefined
+      ? preview.dest_available
+      : localDestAvailable;
+  const transferDelta = qtyValid ? qty : 0;
+  const srcAfter = Math.max(0, srcBefore - transferDelta);
+  const destAfter = destBefore + transferDelta;
+
+  const itemLevelsTotal = levels
+    .filter(
+      (l) => l.product_id === product.id && l.variant_id === effectiveVariantId,
+    )
+    .reduce((sum, l) => sum + Math.max(0, l.quantity), 0);
+  const totalShopStock =
+    itemLevelsTotal > 0 ? itemLevelsTotal : fallbackPrimaryQty;
+
+  const effectiveSku = (product.sku ?? fullProduct?.sku ?? "").trim();
+  const normalizedSku = effectiveSku.toLowerCase();
+  const localDuplicateSkuProduct =
+    isSameShop && effectiveDestRoomId && normalizedSku !== ""
+      ? allProducts.find(
+          (other) =>
+            other.id !== product.id &&
+            !other.is_archived &&
+            (other.sku ?? "").trim().toLowerCase() === normalizedSku &&
+            (other.room_id === effectiveDestRoomId ||
+              levelIndex.hasStockInRoom(other.id, effectiveDestRoomId)),
+        )
+      : undefined;
+
+  const showDestSkuWarning =
+    isSameShop &&
+    !!effectiveDestRoomId &&
+    (preview?.dest_room_sku_exists === true || !!localDuplicateSkuProduct);
+  const duplicateDestSkuName =
+    preview?.dest_room_sku_product_name ??
+    localDuplicateSkuProduct?.name ??
+    null;
+
+  // Transfers are between locations of THIS shop only; the database refuses
+  // anything else, this just never offers it.
   const canSubmit =
     !isPending &&
+    isSameShop &&
     !!effectiveFromRoomId &&
     !!effectiveDestRoomId &&
     qtyValid &&
@@ -231,6 +318,17 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
     e.preventDefault();
     if (!canSubmit) return;
 
+    const now = new Date();
+    const submittedTransferDate = resolveTransferTimestamp(
+      transferDateTime,
+      isDateTimeEdited,
+      now,
+    );
+    if (new Date(submittedTransferDate).getTime() > now.getTime() + 60_000) {
+      toast.error("Transfer date & time cannot be in the future.");
+      return;
+    }
+
     transferStock(
       {
         transferId,
@@ -241,7 +339,7 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
         destRoomId: effectiveDestRoomId,
         quantity: qty,
         reason: reason.trim() || null,
-        transferDate: new Date(transferDate).toISOString(),
+        transferDate: submittedTransferDate,
       },
       {
         onSuccess: (result) => {
@@ -380,7 +478,7 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
                     />
                   </Field>
 
-                  <div className="grid grid-cols-2 gap-4 pt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-[7.5rem_minmax(0,1fr)] gap-4 pt-2">
                     <Field
                       label="Quantity"
                       hint={
@@ -399,13 +497,21 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
                         required
                       />
                     </Field>
-                    <Field label="Date">
+                    <Field label="Date & Time">
                       <input
-                        type="date"
+                        type="datetime-local"
+                        aria-label="Date & Time"
                         className="input w-full"
-                        value={transferDate}
-                        onChange={(e) => setTransferDate(e.target.value)}
-                        max={new Date().toISOString().split("T")[0]}
+                        value={transferDateTime}
+                        max={maxDateTime}
+                        onFocus={() =>
+                          setMaxDateTime(toLocalDateTimeInputValue(new Date()))
+                        }
+                        onChange={(e) => {
+                          setTransferDateTime(e.target.value);
+                          setIsDateTimeEdited(true);
+                          setMaxDateTime(toLocalDateTimeInputValue(new Date()));
+                        }}
                         required
                       />
                     </Field>
@@ -433,13 +539,12 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
                           : "Choose a shop"
                       }
                       disabled={shops.length === 0}
-                      options={shops.map((s) => ({
-                        value: s.id,
-                        label:
-                          s.id === currentShopId
-                            ? `${s.name} (This Shop)`
-                            : s.name,
-                      }))}
+                      options={shops
+                        .filter((s) => s.id === currentShopId)
+                        .map((s) => ({
+                          value: s.id,
+                          label: `${s.name} (This Shop)`,
+                        }))}
                     />
                   </Field>
 
@@ -515,14 +620,82 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
                   />
                 </svg>
               </div>
-              <div className="text-sm text-[var(--color-ink-secondary)] space-y-1">
+              <div className="text-sm text-[var(--color-ink-secondary)] space-y-2 flex-1 min-w-0">
                 <p className="font-semibold text-[var(--color-ink-primary)]">
                   {isSameShop
                     ? "Internal Location Transfer"
                     : "Cross-Shop Transfer"}
                 </p>
                 <p>{summary}</p>
-                {!isSameShop && isPreviewLoading && (
+
+                {isSameShop && effectiveFromRoomId && effectiveDestRoomId && (
+                  <div
+                    data-testid="same-shop-transfer-preview"
+                    className="rounded-lg p-3 mt-2 space-y-1.5 text-xs"
+                    style={{
+                      background: "var(--color-surface-1)",
+                      border: "1px solid var(--color-border-subtle)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[var(--color-ink-secondary)] font-medium">
+                        {roomName(effectiveFromRoomId)} (Source)
+                      </span>
+                      <span className="font-mono font-semibold text-[var(--color-ink-primary)]">
+                        {srcBefore} → {srcAfter}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[var(--color-ink-secondary)] font-medium">
+                        {destRoomName} (Destination)
+                      </span>
+                      <span className="font-mono font-semibold text-[var(--color-ink-primary)]">
+                        {destBefore} → {destAfter}
+                      </span>
+                    </div>
+                    <div
+                      className="flex items-center justify-between gap-2 pt-1.5"
+                      style={{
+                        borderTop: "1px solid var(--color-border-subtle)",
+                      }}
+                    >
+                      <span className="text-[var(--color-ink-tertiary)]">
+                        Total shop stock
+                      </span>
+                      <span className="font-mono font-semibold text-[var(--color-success)]">
+                        {totalShopStock} units (unchanged)
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {showDestSkuWarning && (
+                  <div
+                    role="status"
+                    data-testid="transfer-dest-sku-warning"
+                    className="rounded-lg p-2.5 text-xs leading-relaxed"
+                    style={{
+                      background:
+                        "var(--color-warning-light, rgba(245, 158, 11, 0.12))",
+                      border: "1px solid rgba(245, 158, 11, 0.35)",
+                      color: "var(--color-ink-primary)",
+                    }}
+                  >
+                    <strong className="font-semibold">
+                      Same SKU in {destRoomName}:
+                    </strong>{" "}
+                    Another active product record
+                    {duplicateDestSkuName
+                      ? ` ("${duplicateDestSkuName}")`
+                      : ""}{" "}
+                    {effectiveSku ? `with SKU ${effectiveSku} ` : ""}already
+                    exists in {destRoomName}. Confirming this transfer keeps
+                    stock on the current product without merging existing
+                    records.
+                  </div>
+                )}
+
+                {isPreviewLoading && (
                   <p className="text-xs flex items-center gap-1.5 opacity-70">
                     <svg
                       className="animate-spin h-3 w-3"

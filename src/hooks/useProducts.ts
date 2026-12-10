@@ -7,15 +7,28 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
+import { isSameScope } from "@/lib/query/client";
 import { fetchAllProducts } from "@/lib/supabase/fetchAllProducts";
-import { getDb, getLocalProducts, seedProducts } from "@/lib/db/instance";
-import { enqueue } from "@/lib/sync/queue";
+import {
+  getDb,
+  getLocalInventoryLevels,
+  getLocalProducts,
+  levelRowKey,
+  seedProducts,
+  type OptimisticDelta,
+} from "@/lib/db/instance";
+import { enqueue, notifyQueueChanged } from "@/lib/sync/queue";
 import { getDeviceId } from "@/lib/utils";
 import { useAuthStore } from "@/stores/authStore";
+import { canSetPricesIn } from "@/hooks/useCanSetPrices";
+import {
+  withoutStaffPriceOnCreate,
+  withoutStaffPriceOnUpdate,
+} from "@/lib/products/pricePolicy";
 import type { Product } from "@/types/app";
 import type { Json } from "@/types/database";
 import type { MutationResult } from "@/types/mutations";
-import { inventoryLevelKeys } from "@/hooks/useInventoryLevels";
+import { inventoryLevelKeys, type LevelRow } from "@/hooks/useInventoryLevels";
 import { normalizeError } from "@/lib/api/errors";
 import {
   transferPreviewSchema,
@@ -56,12 +69,18 @@ export function useProducts(shopId: string | null): UseQueryResult<Product[]> {
     enabled: !!shopId,
     staleTime: 1000 * 60 * 2,
     gcTime: 1000 * 60 * 10,
-    placeholderData: (previousData) => previousData ?? [],
+    // Keep the previous list while the SAME shop refetches, but never show another shop's list
+    // while a different shop loads (a shop switch changes the key).
+    placeholderData: (previousData, previousQuery) =>
+      isSameScope(previousQuery, shopId) ? (previousData ?? []) : [],
   });
 }
 
-export function useProduct(shopId: string | null, productId: string | null) {
-  const { data: products } = useProducts(shopId);
+export function useProductWithStatus(
+  shopId: string | null,
+  productId: string | null,
+) {
+  const { data: products, isLoading: productsLoading } = useProducts(shopId);
   const fromCache = products?.find((p) => p.id === productId);
 
   const singleQuery = useQuery({
@@ -85,7 +104,20 @@ export function useProduct(shopId: string | null, productId: string | null) {
     staleTime: 1000 * 60 * 2,
   });
 
-  return fromCache ?? singleQuery.data ?? null;
+  const product = fromCache ?? singleQuery.data ?? null;
+  // True until we know for sure whether the product exists, so callers can
+  // show a skeleton instead of flashing "Product not found".
+  const isLoading =
+    !product &&
+    (!shopId ||
+      !productId ||
+      (productsLoading && !products) ||
+      singleQuery.isLoading);
+  return { product, isLoading };
+}
+
+export function useProduct(shopId: string | null, productId: string | null) {
+  return useProductWithStatus(shopId, productId).product;
 }
 
 // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Mutations Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
@@ -105,12 +137,14 @@ export function useCreateProduct() {
       data,
     }: CreateProductInput): Promise<MutationResult<Product>> => {
       const now = new Date().toISOString();
+      // Staff never submit a price: the product is created at 0 and the owner
+      // sets it later (manage_product refuses a staff-supplied price).
       const payload: Product = {
         id: crypto.randomUUID(),
         shop_id: shopId,
         updated_at: now,
         is_archived: false,
-        ...data,
+        ...withoutStaffPriceOnCreate(data, canSetPricesIn(shopId)),
       };
 
       // 1. Optimistically write to Dexie and TanStack Query cache instantly
@@ -210,7 +244,11 @@ export function useUpdateProduct() {
       const now = new Date().toISOString();
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { quantity, ...otherChanges } = changes;
-      const payload = { ...otherChanges, updated_at: now };
+      // Staff never submit a price change (refused by manage_product).
+      const payload = {
+        ...withoutStaffPriceOnUpdate(otherChanges, canSetPricesIn(shopId)),
+        updated_at: now,
+      };
 
       let rpcError: unknown = null;
       let isNetworkError = false;
@@ -303,7 +341,11 @@ export function useUpdateProduct() {
               quantityDelta !== undefined
                 ? Math.max(0, p.quantity + quantityDelta)
                 : p.quantity;
-            return { ...p, ...changes, quantity: nextQty };
+            return {
+              ...p,
+              ...withoutStaffPriceOnUpdate(changes, canSetPricesIn(shopId)),
+              quantity: nextQty,
+            };
           });
         });
         qc.invalidateQueries({
@@ -390,21 +432,64 @@ export function useRestockProduct() {
         const isOffline = !!rpcError;
         movementPayload.synced = !isOffline;
 
+        const db = getDb();
+        const existingProd = await db.products.get(productId);
+        const effectiveRoomId = locationId ?? existingProd?.room_id ?? null;
+        const appliedDeltas: OptimisticDelta[] = [
+          {
+            kind: "product",
+            productId,
+            delta: quantityAdded,
+          },
+        ];
+
+        if (effectiveRoomId) {
+          const key = levelRowKey(effectiveRoomId, productId, null);
+          const existingLvl = await db.inventory_levels.get(key);
+          if (existingLvl) {
+            await db.inventory_levels.update(key, {
+              quantity: existingLvl.quantity + quantityAdded,
+              updated_at: now,
+            });
+          } else {
+            await db.inventory_levels.put({
+              id: key,
+              shop_id: shopId,
+              room_id: effectiveRoomId,
+              product_id: productId,
+              variant_id: null,
+              quantity: quantityAdded,
+              min_stock: 0,
+              updated_at: now,
+            });
+          }
+          appliedDeltas.push({
+            kind: "level",
+            shopId,
+            roomId: effectiveRoomId,
+            productId,
+            variantId: null,
+            delta: quantityAdded,
+          });
+        }
+
         if (isOffline) {
           await enqueue(shopId, "RECORD_STOCK_MOVEMENT", {
             movement: movementPayload,
+            __localDeltaApplied: true,
+            __appliedDeltas: appliedDeltas,
           });
         } else {
           // If online, record the movement locally so it's in history,
           // though the server already processed it, it's good for offline viewing of history.
           // The sync engine doesn't automatically pull movements yet unless requested.
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          await getDb().stock_movements.put(movementPayload as any);
+          await db.stock_movements.put(movementPayload as any);
         }
 
         // Update local product quantity
-        await getDb()
-          .products.where("id")
+        await db.products
+          .where("id")
           .equals(productId)
           .modify((p) => {
             p.quantity = Math.max(0, p.quantity + quantityAdded);
@@ -690,11 +775,24 @@ export function useBulkDeleteProducts() {
 
 /** True when the failure is connectivity (queue it), not a business rule (show it). */
 function isNetworkFailure(err: unknown): boolean {
+  if (
+    typeof window !== "undefined" &&
+    localStorage.getItem("force_offline") === "true"
+  ) {
+    return true;
+  }
   if (typeof navigator !== "undefined" && !navigator.onLine) return true;
   const message = err instanceof Error ? err.message : String(err ?? "");
   return /failed to fetch|networkerror|network request failed|load failed/i.test(
     message,
   );
+}
+
+class OfflineTransferValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OfflineTransferValidationError";
+  }
 }
 
 export type TransferStockResult = { destProductId: string | null };
@@ -704,8 +802,9 @@ export type TransferStockResult = { destProductId: string | null };
  *
  *  - Validated with Zod before anything is sent.
  *  - `transferId` is the idempotency key: retries and queue replays are safe.
- *  - On a network failure the transfer is queued (`TRANSFER_STOCK`) and
- *    replayed in order by the sync engine; business errors are never queued.
+ *  - On a network failure, updates local `inventory_levels` and enqueues
+ *    `TRANSFER_STOCK` inside a single atomic Dexie transaction so multiple
+ *    offline transfers can never oversell room stock.
  */
 export function useTransferStock() {
   const qc = useQueryClient();
@@ -727,7 +826,25 @@ export function useTransferStock() {
       }
       const input = parsed.data;
 
+      // Transfers are between locations of the CURRENT shop only. The database
+      // enforces this (a forged call is refused there); this stops the attempt
+      // before any request or optimistic local write is made.
+      if (currentShopId && input.destShopId !== currentShopId) {
+        return {
+          status: "error",
+          error: new Error(
+            "Stock can only be transferred between locations of this shop.",
+          ),
+        };
+      }
+
       try {
+        if (
+          typeof window !== "undefined" &&
+          localStorage.getItem("force_offline") === "true"
+        ) {
+          throw new Error("Failed to fetch");
+        }
         const { data, error } = await supabase.rpc(
           "transfer_stock",
           toTransferRpcArgs(input),
@@ -741,12 +858,253 @@ export function useTransferStock() {
             error: normalizeError(err, "Failed to transfer stock"),
           };
         }
+
+        const cachedLevels = qc.getQueryData<LevelRow[]>(
+          inventoryLevelKeys.all(currentShopId),
+        );
+        const cachedProducts = qc.getQueryData<Product[]>(
+          productKeys.all(currentShopId),
+        );
+
         try {
-          await enqueue(currentShopId, "TRANSFER_STOCK", {
-            transfer: input,
-          });
-          return { status: "offline", data: { destProductId: null } };
+          const db = getDb();
+          const now = new Date().toISOString();
+
+          await db.transaction(
+            "rw",
+            [
+              db.inventory_levels,
+              db.products,
+              db.product_variants,
+              db.sync_queue,
+            ],
+            async () => {
+              // Idempotency guard: if this transferId is already queued locally, no-op
+              const existingQueue = await db.sync_queue.get(input.transferId);
+              if (
+                existingQueue &&
+                existingQueue.payload?.__rolledBack !== true
+              ) {
+                return;
+              }
+
+              // Ensure Dexie inventory_levels is seeded from React Query cache if empty
+              const existingShopLevelsCount = await db.inventory_levels
+                .where("shop_id")
+                .equals(currentShopId)
+                .count();
+              if (
+                existingShopLevelsCount === 0 &&
+                cachedLevels &&
+                cachedLevels.length > 0
+              ) {
+                await db.inventory_levels.bulkPut(
+                  cachedLevels.map((l) => ({
+                    id: levelRowKey(l.room_id, l.product_id, l.variant_id),
+                    shop_id: currentShopId,
+                    room_id: l.room_id,
+                    product_id: l.product_id,
+                    variant_id: l.variant_id ?? null,
+                    quantity: Math.max(0, l.quantity),
+                    min_stock: 0,
+                    updated_at: now,
+                  })),
+                );
+              }
+
+              const localProduct =
+                (await db.products.get(input.sourceProductId)) ??
+                cachedProducts?.find((p) => p.id === input.sourceProductId);
+
+              if (localProduct?.is_archived) {
+                throw new OfflineTransferValidationError(
+                  "Cannot transfer archived product",
+                );
+              }
+
+              const effectiveFromRoomId =
+                input.fromRoomId ?? localProduct?.room_id ?? null;
+              if (!effectiveFromRoomId) {
+                throw new OfflineTransferValidationError(
+                  "Choose which location to move stock from",
+                );
+              }
+              if (
+                input.destShopId === currentShopId &&
+                effectiveFromRoomId === input.destRoomId
+              ) {
+                throw new OfflineTransferValidationError(
+                  "Source and destination locations are the same",
+                );
+              }
+
+              const variantId = input.variantId ?? null;
+              const srcKey = levelRowKey(
+                effectiveFromRoomId,
+                input.sourceProductId,
+                variantId,
+              );
+              let srcLevel = await db.inventory_levels.get(srcKey);
+
+              if (!srcLevel) {
+                const anyProdLevelCount = await db.inventory_levels
+                  .where("product_id")
+                  .equals(input.sourceProductId)
+                  .count();
+                if (
+                  anyProdLevelCount === 0 &&
+                  localProduct &&
+                  effectiveFromRoomId === localProduct.room_id
+                ) {
+                  const fallbackQty = variantId
+                    ? ((await db.product_variants.get(variantId))?.quantity ??
+                      0)
+                    : localProduct.quantity;
+                  srcLevel = {
+                    id: srcKey,
+                    shop_id: currentShopId,
+                    room_id: effectiveFromRoomId,
+                    product_id: input.sourceProductId,
+                    variant_id: variantId,
+                    quantity: Math.max(0, fallbackQty),
+                    min_stock: localProduct.min_stock ?? 0,
+                    updated_at: now,
+                  };
+                }
+              }
+
+              const availableInRoom = srcLevel?.quantity ?? 0;
+              if (availableInRoom < input.quantity) {
+                throw new OfflineTransferValidationError(
+                  `Insufficient stock in selected location (available: ${availableInRoom})`,
+                );
+              }
+
+              const appliedDeltas: OptimisticDelta[] = [];
+
+              // 1. Deduct source room balance
+              await db.inventory_levels.put({
+                id: srcKey,
+                shop_id: currentShopId,
+                room_id: effectiveFromRoomId,
+                product_id: input.sourceProductId,
+                variant_id: variantId,
+                quantity: availableInRoom - input.quantity,
+                min_stock: srcLevel?.min_stock ?? 0,
+                updated_at: now,
+              });
+              appliedDeltas.push({
+                kind: "level",
+                shopId: currentShopId,
+                roomId: effectiveFromRoomId,
+                productId: input.sourceProductId,
+                variantId,
+                delta: -input.quantity,
+              });
+
+              // 2. Credit destination room (same-shop) OR deduct shop product/variant totals (cross-shop)
+              if (input.destShopId === currentShopId) {
+                const dstKey = levelRowKey(
+                  input.destRoomId,
+                  input.sourceProductId,
+                  variantId,
+                );
+                const dstLevel = await db.inventory_levels.get(dstKey);
+                await db.inventory_levels.put({
+                  id: dstKey,
+                  shop_id: currentShopId,
+                  room_id: input.destRoomId,
+                  product_id: input.sourceProductId,
+                  variant_id: variantId,
+                  quantity: (dstLevel?.quantity ?? 0) + input.quantity,
+                  min_stock: dstLevel?.min_stock ?? 0,
+                  updated_at: now,
+                });
+                appliedDeltas.push({
+                  kind: "level",
+                  shopId: currentShopId,
+                  roomId: input.destRoomId,
+                  productId: input.sourceProductId,
+                  variantId,
+                  delta: input.quantity,
+                });
+              } else {
+                const prodRow = await db.products.get(input.sourceProductId);
+                if (prodRow) {
+                  const deductedProd = Math.min(
+                    prodRow.quantity,
+                    input.quantity,
+                  );
+                  await db.products.update(input.sourceProductId, {
+                    quantity: prodRow.quantity - deductedProd,
+                  });
+                  if (deductedProd > 0) {
+                    appliedDeltas.push({
+                      kind: "product",
+                      productId: input.sourceProductId,
+                      delta: -deductedProd,
+                    });
+                  }
+                }
+                if (variantId) {
+                  const varRow = await db.product_variants.get(variantId);
+                  if (varRow) {
+                    const deductedVar = Math.min(
+                      varRow.quantity,
+                      input.quantity,
+                    );
+                    await db.product_variants.update(variantId, {
+                      quantity: varRow.quantity - deductedVar,
+                    });
+                    if (deductedVar > 0) {
+                      appliedDeltas.push({
+                        kind: "variant",
+                        variantId,
+                        delta: -deductedVar,
+                      });
+                    }
+                  }
+                }
+              }
+
+              // 3. Enqueue inside the same atomic transaction
+              await enqueue(
+                currentShopId,
+                "TRANSFER_STOCK",
+                {
+                  transfer: {
+                    ...input,
+                    fromRoomId: effectiveFromRoomId,
+                  },
+                  __localDeltaApplied: true,
+                  __appliedDeltas: appliedDeltas,
+                },
+                { triggerFlush: false, id: input.transferId },
+              );
+            },
+          );
+
+          const nextLevels = await getLocalInventoryLevels(currentShopId);
+          qc.setQueryData(inventoryLevelKeys.all(currentShopId), nextLevels);
+          if (input.destShopId !== currentShopId) {
+            const nextProducts = await getLocalProducts(currentShopId);
+            qc.setQueryData(productKeys.all(currentShopId), nextProducts);
+          }
+
+          notifyQueueChanged(currentShopId);
+          return {
+            status: "offline",
+            data: {
+              destProductId:
+                input.destShopId === currentShopId
+                  ? input.sourceProductId
+                  : null,
+            },
+          };
         } catch (queueErr) {
+          if (queueErr instanceof OfflineTransferValidationError) {
+            return { status: "error", error: queueErr };
+          }
           return {
             status: "error",
             error: normalizeError(
@@ -758,13 +1116,15 @@ export function useTransferStock() {
       }
     },
     onSuccess: (result) => {
-      if (result.status !== "error" && currentShopId) {
+      if (result.status === "success" && currentShopId) {
         qc.invalidateQueries({ queryKey: productKeys.all(currentShopId) });
         qc.invalidateQueries({
           queryKey: inventoryLevelKeys.all(currentShopId),
         });
+        qc.invalidateQueries({ queryKey: ["variants", "shop", currentShopId] });
         qc.invalidateQueries({ queryKey: ["inventory-movements"] });
         qc.invalidateQueries({ queryKey: ["product-timeline"] });
+        qc.invalidateQueries({ queryKey: ["stock-transfers", currentShopId] });
       }
     },
   });

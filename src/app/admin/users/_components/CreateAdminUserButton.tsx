@@ -2,6 +2,11 @@
 
 import { useState, useTransition } from "react";
 import { createAdminUser } from "../_actions";
+import {
+  ADMIN_ROLES,
+  ADMIN_ROLE_LABELS,
+  type AdminRole,
+} from "@/lib/admin/permissions";
 
 export function CreateAdminUserButton() {
   const [open, setOpen] = useState(false);
@@ -9,6 +14,7 @@ export function CreateAdminUserButton() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [role, setRole] = useState<AdminRole>("support_admin");
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
 
@@ -35,6 +41,7 @@ export function CreateAdminUserButton() {
         fullName.trim(),
         email.trim(),
         password,
+        role,
       );
       if (result.error) {
         setError(result.error);
@@ -284,6 +291,32 @@ export function CreateAdminUserButton() {
                         boxSizing: "border-box",
                       }}
                     />
+                  </div>
+
+                  <div>
+                    <label
+                      style={{
+                        display: "block",
+                        fontSize: "0.8125rem",
+                        fontWeight: 600,
+                        color: "#0f172a",
+                        marginBottom: 5,
+                      }}
+                    >
+                      Role
+                    </label>
+                    <select
+                      className="input"
+                      value={role}
+                      onChange={(e) => setRole(e.target.value as AdminRole)}
+                      disabled={pending}
+                    >
+                      {ADMIN_ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {ADMIN_ROLE_LABELS[r]}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   {error && (

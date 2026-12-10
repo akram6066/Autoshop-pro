@@ -123,18 +123,30 @@ export async function fetchActivity(shopId: string): Promise<ActivityEvent[]> {
   const [salesRes, adjustmentsRes, auditRes] = await Promise.all([
     supabase
       .from("sales")
-      .select("id, total_amount, payment_method, created_at, user_id")
+      .select("id, total_amount, payment_method, created_at, user_id, status")
       .eq("shop_id", shopId)
       .order("created_at", { ascending: false })
       .limit(LIMIT),
 
     supabase
-      .from("stock_movements")
+      .from("inventory_movements")
       .select(
-        "id, type, delta, product_id, created_at, user_id, reason, device_id",
+        "id, movement_type, quantity, product_id, variant_id, created_at, performed_by, reason, from_location_id, to_location_id",
       )
       .eq("shop_id", shopId)
-      .in("reason", ["adjustment", "transfer"])
+      .in("movement_type", [
+        "RESTOCK",
+        "RECEIVE",
+        "TRANSFER_IN",
+        "TRANSFER_OUT",
+        "RETURN",
+        "ADJUSTMENT_IN",
+        "ADJUSTMENT_OUT",
+        "DAMAGE",
+        "LOSS",
+        "FOUND",
+        "SALE_VOID",
+      ])
       .order("created_at", { ascending: false })
       .limit(LIMIT),
 
@@ -166,19 +178,10 @@ export async function fetchActivity(shopId: string): Promise<ActivityEvent[]> {
 
   for (const s of salesRes.data ?? []) if (s.user_id) allUserIds.add(s.user_id);
   for (const m of adjustmentsRes.data ?? []) {
-    if (m.user_id) allUserIds.add(m.user_id);
+    if (m.performed_by) allUserIds.add(m.performed_by);
     if (m.product_id) allProductIds.add(m.product_id);
-    if (m.reason === "transfer" && m.device_id) {
-      if (m.device_id.startsWith("transfer_to:")) {
-        const parts = m.device_id.replace("transfer_to:", "").split(":");
-        if (parts[0]) allShopIds.add(parts[0]);
-        if (parts[1]) allRoomIds.add(parts[1]);
-      } else if (m.device_id.startsWith("transfer_from:")) {
-        const parts = m.device_id.replace("transfer_from:", "").split(":");
-        if (parts[0]) allShopIds.add(parts[0]);
-        if (parts[1]) allRoomIds.add(parts[1]);
-      }
-    }
+    if (m.from_location_id) allRoomIds.add(m.from_location_id);
+    if (m.to_location_id) allRoomIds.add(m.to_location_id);
   }
   for (const a of auditRes.data ?? []) {
     if (a.user_id) allUserIds.add(a.user_id);
@@ -237,70 +240,75 @@ export async function fetchActivity(shopId: string): Promise<ActivityEvent[]> {
 
   const productMap = new Map((productsRes.data ?? []).map((p) => [p.id, p]));
 
-  const shopMap = new Map((shopsRes.data ?? []).map((s) => [s.id, s.name]));
-
   const roomMap = new Map((roomsRes.data ?? []).map((r) => [r.id, r.name]));
 
   const events: ActivityEvent[] = [];
 
   // Sales events
   for (const s of salesRes.data ?? []) {
+    const isVoided = s.status === "voided";
     events.push({
       id: `sale-${s.id}`,
       type: "SALE",
       staffName: profileMap.get(s.user_id) ?? "Unknown",
-      label: "Recorded a sale",
+      label: isVoided ? "Recorded a sale (VOIDED)" : "Recorded a sale",
       detail: formatCurrency(s.total_amount),
       extraDetail: s.payment_method
         ? `Paid via ${s.payment_method}`
         : undefined,
       created_at: s.created_at,
-      severity: "info",
+      severity: isVoided ? "warning" : "info",
     });
   }
 
-  // Stock adjustment and transfer events
+  // Stock movement events (inventory_movements: the current ledger)
+  const MOVEMENT_LABELS: Record<string, string> = {
+    RESTOCK: "Restocked",
+    RECEIVE: "Received from supplier",
+    TRANSFER_IN: "Transferred in",
+    TRANSFER_OUT: "Transferred out",
+    RETURN: "Customer return restocked",
+    ADJUSTMENT_IN: "Adjusted stock up",
+    ADJUSTMENT_OUT: "Adjusted stock down",
+    DAMAGE: "Wrote off damaged stock",
+    LOSS: "Wrote off lost stock",
+    FOUND: "Found stock",
+    SALE_VOID: "Stock restored by voided sale",
+  };
   for (const m of adjustmentsRes.data ?? []) {
-    const sign = m.type === "IN" ? "+" : "-";
-    const productInfo = productMap.get(m.product_id);
+    const productInfo = m.product_id ? productMap.get(m.product_id) : undefined;
     const productName = productInfo
       ? formatProductName(productInfo.name, productInfo.size, productInfo.sku)
       : "product";
-    const currentRoomName =
-      roomMap.get(productInfo?.room_id ?? "") ?? "Unknown Room";
-    const isTransfer = m.reason === "transfer";
-
-    let actionLabel = isTransfer
-      ? `Transferred stock: ${sign}${m.delta} units`
-      : `Adjusted stock: ${sign}${m.delta} units`;
-
-    if (isTransfer && m.device_id) {
-      if (m.device_id.startsWith("transfer_to:")) {
-        const parts = m.device_id.replace("transfer_to:", "").split(":");
-        const sName = shopMap.get(parts[0]);
-        const rName = parts[1] ? roomMap.get(parts[1]) : null;
-        if (sName) {
-          actionLabel = `Transferred ${m.delta} units from Current Shop (${currentRoomName}) to ${sName}${rName ? ` (${rName})` : ""}`;
-        }
-      } else if (m.device_id.startsWith("transfer_from:")) {
-        const parts = m.device_id.replace("transfer_from:", "").split(":");
-        const sName = shopMap.get(parts[0]);
-        const rName = parts[1] ? roomMap.get(parts[1]) : null;
-        if (sName) {
-          actionLabel = `Received ${m.delta} units from ${sName}${rName ? ` (${rName})` : ""} to Current Shop (${currentRoomName})`;
-        }
-      }
-    }
+    const isTransfer =
+      m.movement_type === "TRANSFER_IN" || m.movement_type === "TRANSFER_OUT";
+    const units = Math.abs(m.quantity);
+    const fromRoom = m.from_location_id
+      ? roomMap.get(m.from_location_id)
+      : null;
+    const toRoom = m.to_location_id ? roomMap.get(m.to_location_id) : null;
+    const where =
+      fromRoom && toRoom
+        ? ` (${fromRoom} → ${toRoom})`
+        : toRoom
+          ? ` (to ${toRoom})`
+          : fromRoom
+            ? ` (from ${fromRoom})`
+            : "";
+    const label = `${MOVEMENT_LABELS[m.movement_type] ?? m.movement_type}: ${units} unit${units === 1 ? "" : "s"}${where}`;
 
     events.push({
       id: `mov-${m.id}`,
       type: isTransfer ? "TRANSFER" : "STOCK_ADJUST",
-      staffName: profileMap.get(m.user_id) ?? "Unknown",
-      label: actionLabel,
+      staffName: profileMap.get(m.performed_by ?? "") ?? "Unknown",
+      label,
       detail: productName,
-      extraDetail: !isTransfer && m.reason ? `Reason: ${m.reason}` : undefined,
+      extraDetail: m.reason ? `Reason: ${m.reason}` : undefined,
       created_at: m.created_at,
-      severity: "info",
+      severity:
+        m.movement_type === "DAMAGE" || m.movement_type === "LOSS"
+          ? "warning"
+          : "info",
     });
   }
 

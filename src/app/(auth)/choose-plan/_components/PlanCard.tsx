@@ -1,9 +1,8 @@
+import { isUnlimited, perMonthKes } from "@/lib/subscription/pricing";
 import type { Plan, PlanMeta } from "./plan-meta";
 
-const UNLIMITED = 999999;
-
 function fmt(n: number, unit: string) {
-  return n >= UNLIMITED ? `Unlimited ${unit}` : `${n.toLocaleString()} ${unit}`;
+  return isUnlimited(n) ? `Unlimited ${unit}` : `${n.toLocaleString()} ${unit}`;
 }
 
 function CheckIcon({ color = "#16a34a" }: { color?: string }) {
@@ -41,11 +40,11 @@ export function PlanCard({
 }) {
   const isHighlight = meta.highlight;
   const isFree = plan.name === "trial";
-  const discount = plan.annual_discount_pct ?? 20;
-  const displayPrice =
-    isAnnual && plan.price_kes > 0
-      ? Math.round(plan.price_kes * (1 - discount / 100))
-      : plan.price_kes;
+  const displayPrice = perMonthKes(
+    plan.price_kes,
+    plan.annual_discount_pct,
+    isAnnual ? "annual" : "monthly",
+  );
 
   const features = [
     fmt(plan.max_shops, "shop" + (plan.max_shops === 1 ? "" : "s")),

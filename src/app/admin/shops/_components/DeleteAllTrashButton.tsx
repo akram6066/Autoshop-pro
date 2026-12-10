@@ -7,12 +7,32 @@ import { Spinner } from "./EditShopModal";
 
 export function DeleteAllTrashButton({ count }: { count: number }) {
   const [open, setOpen] = useState(false);
+  const [errors, setErrors] = useState<string[]>([]);
   const [pending, startTransition] = useTransition();
+  const [typed, setTyped] = useState("");
+  const [reason, setReason] = useState("");
+  const ready = typed.trim() === "DELETE ALL" && reason.trim().length >= 5;
 
   function handleDeleteAll() {
+    setErrors([]);
     startTransition(async () => {
-      await permanentlyDeleteAllShops();
-      setOpen(false);
+      try {
+        const result = await permanentlyDeleteAllShops(typed, reason);
+        if (result.ok) {
+          setOpen(false);
+        } else {
+          // Shops that could be deleted are gone; list the ones that were not, and why.
+          setErrors(
+            result.failed.map((f) =>
+              f.shopName ? `${f.shopName}: ${f.message}` : f.message,
+            ),
+          );
+        }
+      } catch {
+        setErrors([
+          "Your admin session may have expired or the request failed. Reload the page and try again.",
+        ]);
+      }
     });
   }
 
@@ -141,6 +161,61 @@ export function DeleteAllTrashButton({ count }: { count: number }) {
               </p>
             </div>
 
+            <label
+              style={{
+                display: "block",
+                fontSize: "0.8125rem",
+                fontWeight: 600,
+                marginBottom: 6,
+              }}
+            >
+              Type DELETE ALL to confirm
+            </label>
+            <input
+              className="input"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              autoComplete="off"
+              style={{ marginBottom: 14 }}
+            />
+            <label
+              style={{
+                display: "block",
+                fontSize: "0.8125rem",
+                fontWeight: 600,
+                marginBottom: 6,
+              }}
+            >
+              Reason (kept in the audit trail)
+            </label>
+            <input
+              className="input"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              maxLength={300}
+              style={{ marginBottom: 18 }}
+            />
+
+            {errors.length > 0 && (
+              <ul
+                role="alert"
+                style={{
+                  fontSize: "0.8125rem",
+                  color: "#991b1b",
+                  background: "#fef2f2",
+                  border: "1px solid #fca5a5",
+                  borderRadius: 10,
+                  padding: "10px 14px 10px 28px",
+                  margin: "0 0 18px",
+                  lineHeight: 1.5,
+                }}
+              >
+                {errors.map((m, i) => (
+                  <li key={i}>{m}</li>
+                ))}
+              </ul>
+            )}
+
             <div
               style={{
                 height: 1,
@@ -161,7 +236,7 @@ export function DeleteAllTrashButton({ count }: { count: number }) {
               <button
                 className="btn btn-danger"
                 onClick={handleDeleteAll}
-                disabled={pending}
+                disabled={pending || !ready}
               >
                 {pending ? (
                   <>

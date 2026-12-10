@@ -1,8 +1,10 @@
 import { adminDb } from "@/lib/admin/db";
+import { requirePermissionPage } from "@/lib/admin/require-admin";
 import {
   AdminPageHeader,
   AdminPageWrapper,
   AdminPagination,
+  parseAdminPage,
 } from "@/app/admin/_components/AdminUI";
 import { InquiryStatusFilter } from "./_components/InquiryStatusFilter";
 import { InquiryCard, type Inquiry } from "./_components/InquiryCard";
@@ -14,27 +16,25 @@ interface PageProps {
 const PAGE_SIZE = 20;
 
 export default async function AdminInquiriesPage({ searchParams }: PageProps) {
-  const { status = "", page = "1" } = await searchParams;
-  const pageNum = Math.max(1, parseInt(page));
+  await requirePermissionPage("support.view");
+  const { status = "", page } = await searchParams;
+  const pageNum = parseAdminPage(page);
   const from = (pageNum - 1) * PAGE_SIZE;
   const to = from + PAGE_SIZE - 1;
 
   const db = adminDb();
 
-  let countQuery = db
-    .from("contact_inquiries")
-    .select("id", { count: "exact", head: true });
-  if (status) countQuery = countQuery.eq("status", status);
-  const { count } = await countQuery;
-
+  // Single PostgREST round-trip returning both exact count and paged rows
   let query = db
     .from("contact_inquiries")
-    .select("id, name, email, subject, message, status, created_at")
+    .select("id, name, email, subject, message, status, created_at", {
+      count: "exact",
+    })
     .order("created_at", { ascending: false })
     .range(from, to);
   if (status) query = query.eq("status", status);
 
-  const { data: inquiries } = await query;
+  const { data: inquiries, count } = await query;
   const totalPages = Math.ceil((count ?? 0) / PAGE_SIZE);
 
   return (

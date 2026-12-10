@@ -1,6 +1,8 @@
-import { OwnerGuard } from "@/components/shop/OwnerGuard";
+import { PermissionGuard } from "@/components/shop/PermissionGuard";
 import type { ReactNode } from "react";
 
 export default function ReportsLayout({ children }: { children: ReactNode }) {
-  return <OwnerGuard>{children}</OwnerGuard>;
+  return (
+    <PermissionGuard permission="view_reports">{children}</PermissionGuard>
+  );
 }

@@ -15,8 +15,10 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { Users, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { friendlyError } from "@/lib/api/errors";
+import { StaffPermissionsEditor } from "./StaffPermissionsEditor";
 
-export function TeamSection({ maxStaff }: { maxStaff: number }) {
+/** maxStaff is null while the shop's limits are still loading: no limit UI is shown then. */
+export function TeamSection({ maxStaff }: { maxStaff: number | null }) {
   const shopId = useAuthStore(selectShopId);
   const currentUser = useAuthStore(selectUser);
   const currentProfile = useAuthStore(selectProfile);
@@ -36,9 +38,9 @@ export function TeamSection({ maxStaff }: { maxStaff: number }) {
 
   // Limit checks (count only actual staff, not owner)
   const staffCount = teamMembers.filter((m) => m.role === "staff").length;
-  const unlimited = maxStaff >= 999999;
-  const atLimit = !unlimited && staffCount >= maxStaff;
-  const nearLimit = !unlimited && !atLimit && staffCount / maxStaff >= 0.8;
+  const limitKnown = maxStaff !== null;
+  const atLimit = limitKnown && staffCount >= maxStaff;
+  const nearLimit = limitKnown && !atLimit && staffCount / maxStaff >= 0.8;
 
   // Management Modal State
   const [managingMember, setManagingMember] = useState<TeamMember | null>(null);
@@ -208,6 +210,14 @@ export function TeamSection({ maxStaff }: { maxStaff: number }) {
       >
         {managingMember && (
           <div className="space-y-6">
+            {shopId && managingMember.role === "staff" && (
+              <StaffPermissionsEditor
+                key={managingMember.user_id}
+                shopId={shopId}
+                userId={managingMember.user_id}
+                name={managingMember.full_name?.trim() || "this person"}
+              />
+            )}
             <p
               className="text-xs"
               style={{ color: "var(--color-ink-tertiary)" }}

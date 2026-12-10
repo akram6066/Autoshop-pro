@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   AdminEmptyRow,
   AdminInitial,
@@ -32,15 +33,17 @@ export function ActiveShopsTable({ shops, ownerMap }: Props) {
             <AdminTD>
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <AdminInitial name={s.name} bg="#ede9fe" color="#7c3aed" />
-                <span
+                <Link
+                  href={`/admin/shops/${s.id}`}
                   style={{
                     fontSize: "0.9375rem",
                     fontWeight: 600,
+                    textDecoration: "none",
                     color: "#0f172a",
                   }}
                 >
                   {s.name}
-                </span>
+                </Link>
               </div>
             </AdminTD>
             <AdminTD style={{ fontSize: "0.875rem", color: "#475569" }}>

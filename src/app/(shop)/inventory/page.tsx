@@ -13,26 +13,38 @@ import {
 import { useRooms } from "@/hooks/useRooms";
 import { useCategories } from "@/hooks/useCategories";
 import { useShopVariants } from "@/hooks/useVariants";
-import { useInventoryLevels, useLevelIndex } from "@/hooks/useInventoryLevels";
+import {
+  useInventoryLevels,
+  buildInventoryLocationRows,
+  type InventoryLocationRow,
+} from "@/hooks/useInventoryLevels";
 import { useDebounce } from "@/hooks/useDebounce";
-import type { Category, Product, ProductVariant } from "@/types/app";
-import { useSubscription } from "@/hooks/useSubscription";
+import type { Category, ProductVariant } from "@/types/app";
+import { useShopLimits } from "@/hooks/useShopLimits";
 import { LimitWarningBanner } from "@/components/shop/LimitWarningBanner";
 import { friendlyError } from "@/lib/api/errors";
 import { InventoryFilters } from "./_components/InventoryFilters";
 import { InventoryTable } from "./_components/InventoryTable";
 import { InventoryMobileList } from "./_components/InventoryMobileList";
-import { DeleteProductModal } from "./_components/DeleteProductModal";
+import {
+  DeleteProductModal,
+  type DeletingProductTarget,
+} from "./_components/DeleteProductModal";
 import { BulkDeleteModal } from "./_components/BulkDeleteModal";
 import { BulkActionBar } from "./_components/BulkActionBar";
 import { TransferModal } from "./_components/TransferModal";
-import { RestockModal } from "./_components/RestockModal";
+import {
+  RestockModal,
+  type RestockingProductTarget,
+} from "./_components/RestockModal";
 import { CustomerDisplayModal } from "@/components/shop/CustomerDisplayModal";
+import { restockRoute } from "@/lib/inventory/restockTarget";
+import { matchProduct, searchTerms } from "@/lib/products/productSearch";
 
 export default function InventoryPage() {
   const router = useRouter();
   const shopId = useAuthStore(selectShopId);
-  const { sub } = useSubscription();
+  const { limits } = useShopLimits();
   const { data: products = [], isLoading: isLoadingProducts } =
     useProducts(shopId);
   const { mutate: deleteProduct, isPending: isDeleting } = useDeleteProduct();
@@ -44,7 +56,6 @@ export default function InventoryPage() {
     useShopVariants(shopId);
 
   const { data: levels = [] } = useInventoryLevels(shopId);
-  const levelIndex = useLevelIndex(levels);
 
   const isLoading = isLoadingProducts || isLoadingVariants;
 
@@ -55,31 +66,25 @@ export default function InventoryPage() {
   const [sortBy, setSortBy] = useState<"name" | "qty" | "price">("name");
   const [page, setPage] = useState(0);
 
-  // Multi-selection state
+  // Multi-selection state (tracks canonical product IDs)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(false);
 
-  const [customerDisplayProduct, setCustomerDisplayProduct] =
-    useState<Product | null>(null);
+  const [customerDisplayRow, setCustomerDisplayRow] =
+    useState<InventoryLocationRow | null>(null);
 
-  const [deletingProduct, setDeletingProduct] = useState<{
-    id: string;
-    name: string;
-  } | null>(null);
+  const [deletingProduct, setDeletingProduct] =
+    useState<DeletingProductTarget | null>(null);
   const [transferringProduct, setTransferringProduct] = useState<{
-    id: string;
-    name: string;
-    room_id: string | null;
-  } | null>(null);
-
-  const [restockingProduct, setRestockingProduct] = useState<{
     id: string;
     name: string;
     size?: string | null;
     sku?: string | null;
-    currentQty: number;
-    room_id?: string | null;
+    room_id: string | null;
   } | null>(null);
+
+  const [restockingProduct, setRestockingProduct] =
+    useState<RestockingProductTarget | null>(null);
 
   const PAGE_SIZE = 100;
 
@@ -93,64 +98,82 @@ export default function InventoryPage() {
     return map;
   }, [allVariants]);
 
-  const roomMap = useMemo(
-    () => new Map<string, string>(rooms.map((r) => [r.id, r.name])),
-    [rooms],
+  // A product with sizes keeps its stock on its sizes (the database refuses a
+  // product-level movement), so its Restock opens the product page, where the
+  // person chooses which size to restock. Products without sizes restock here.
+  function handleRestockClick(p: RestockingProductTarget) {
+    if (restockRoute(p.id, variantsByProduct) === "product-page") {
+      router.push(`/inventory/${p.id}`);
+      return;
+    }
+    setRestockingProduct(p);
+  }
+
+  const locationRows = useMemo(
+    () =>
+      buildInventoryLocationRows({
+        products,
+        variantsByProduct,
+        levels,
+        rooms,
+        roomFilter,
+      }),
+    [products, variantsByProduct, levels, rooms, roomFilter],
   );
 
-  const filtered = useMemo(() => {
-    const q = debouncedSearch.toLowerCase().trim();
-    let result = products.filter((p) => {
-      // Exclude archived products from active catalog
-      if (p.is_archived) return false;
-
-      // A product belongs to a location when its primary location matches or it holds stock there.
-      const matchRoom =
-        roomFilter === "all" ||
-        p.room_id === roomFilter ||
-        levelIndex.hasStockInRoom(p.id, roomFilter);
+  const filteredRows = useMemo(() => {
+    const terms = searchTerms(debouncedSearch);
+    const result = locationRows.filter((row) => {
       const matchCat =
-        categoryFilter === "all" || p.category === categoryFilter;
-      const matchQ =
-        !q ||
-        p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q);
-      return matchRoom && matchCat && matchQ;
+        categoryFilter === "all" || row.product.category === categoryFilter;
+      // Name, size, SKU, category or location, in any combination.
+      const matchQ = matchProduct(
+        terms,
+        row.product,
+        variantsByProduct.get(row.product.id) ?? [],
+        row.roomName ?? "",
+      ).matches;
+      return matchCat && matchQ;
     });
 
-    result = [...result].sort((a, b) => {
-      if (sortBy === "qty") return a.quantity - b.quantity;
-      if (sortBy === "price") return b.price - a.price;
-      return a.name.localeCompare(b.name);
+    return [...result].sort((a, b) => {
+      if (sortBy === "qty") {
+        if (a.roomQty !== b.roomQty) return a.roomQty - b.roomQty;
+        return a.product.name.localeCompare(b.product.name);
+      }
+      if (sortBy === "price") {
+        if (b.product.price !== a.product.price) {
+          return b.product.price - a.product.price;
+        }
+        return a.product.name.localeCompare(b.product.name);
+      }
+      const byName = a.product.name.localeCompare(b.product.name);
+      if (byName !== 0) return byName;
+      if (b.roomQty !== a.roomQty) return b.roomQty - a.roomQty;
+      return (a.roomName ?? "").localeCompare(b.roomName ?? "");
     });
-
-    return result;
   }, [
-    products,
+    locationRows,
+    variantsByProduct,
     debouncedSearch,
-    roomFilter,
     categoryFilter,
     sortBy,
-    levelIndex,
   ]);
 
-  // When a location is selected, show the stock held THERE, not the shop total.
-  const locationQty = useMemo(() => {
-    if (roomFilter === "all") return null;
-    return new Map(
-      products.map((p) => [
-        p.id,
-        levelIndex.hasAnyStock(p.id)
-          ? levelIndex.quantityInRoom(p.id, roomFilter)
-          : p.room_id === roomFilter
-            ? p.quantity
-            : 0,
-      ]),
-    );
-  }, [products, roomFilter, levelIndex]);
+  const filteredProductIds = useMemo(
+    () => Array.from(new Set(filteredRows.map((r) => r.product.id))),
+    [filteredRows],
+  );
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const paginated = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const paginatedRows = filteredRows.slice(
+    page * PAGE_SIZE,
+    (page + 1) * PAGE_SIZE,
+  );
+  const pageProductIds = useMemo(
+    () => Array.from(new Set(paginatedRows.map((r) => r.product.id))),
+    [paginatedRows],
+  );
 
   // Selection helpers
   const handleToggleSelect = (productId: string) => {
@@ -166,23 +189,24 @@ export default function InventoryPage() {
   };
 
   const isAllPageSelected =
-    paginated.length > 0 && paginated.every((p) => selectedIds.has(p.id));
-  const isSomePageSelected = paginated.some((p) => selectedIds.has(p.id));
+    pageProductIds.length > 0 &&
+    pageProductIds.every((id) => selectedIds.has(id));
+  const isSomePageSelected = pageProductIds.some((id) => selectedIds.has(id));
 
   const handleSelectAllPage = () => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (isAllPageSelected) {
-        for (const p of paginated) next.delete(p.id);
+        for (const id of pageProductIds) next.delete(id);
       } else {
-        for (const p of paginated) next.add(p.id);
+        for (const id of pageProductIds) next.add(id);
       }
       return next;
     });
   };
 
   const handleSelectAllFiltered = () => {
-    setSelectedIds(new Set(filtered.map((p) => p.id)));
+    setSelectedIds(new Set(filteredProductIds));
   };
 
   const handleDeselectAll = () => {
@@ -190,29 +214,30 @@ export default function InventoryPage() {
   };
 
   const isAllFilteredSelected =
-    filtered.length > 0 &&
-    selectedIds.size >= filtered.length &&
-    filtered.every((p) => selectedIds.has(p.id));
+    filteredProductIds.length > 0 &&
+    selectedIds.size >= filteredProductIds.length &&
+    filteredProductIds.every((id) => selectedIds.has(id));
 
   const selectedProducts = useMemo(
     () => products.filter((p) => selectedIds.has(p.id)),
     [products, selectedIds],
   );
 
-  const lowStockCount = products.filter((p) => {
-    if (p.is_archived) return false;
-    const variants = variantsByProduct.get(p.id);
-    if (variants?.length)
-      return variants.some((v) => v.quantity <= v.min_stock);
-    return p.quantity <= p.min_stock;
-  }).length;
+  const lowStockCount = useMemo(() => {
+    return locationRows.filter((row) => {
+      if (row.hasVariants) {
+        return row.roomVariants.some((v) => v.quantity <= v.min_stock);
+      }
+      return row.roomQty <= row.product.min_stock;
+    }).length;
+  }, [locationRows]);
 
-  const productLimitItem = sub
+  const productLimitItem = limits
     ? [
         {
           label: "products",
           current: products.filter((p) => !p.is_archived).length,
-          max: sub.plan.maxProductsPerShop,
+          max: limits.maxProductsPerShop,
         },
       ]
     : [];
@@ -231,54 +256,66 @@ export default function InventoryPage() {
     return sum;
   }, [products, variantsByProduct]);
 
-  // Export selected products as CSV
-  const handleExportSelected = () => {
-    if (selectedProducts.length === 0) return;
+  const exportRowsToCsv = (
+    rowsToExport: InventoryLocationRow[],
+    filenamePrefix: string,
+  ) => {
     const escapeCsvField = (f: string | number) =>
       `"${String(f).replace(/"/g, '""')}"`;
-    const rows = [
+    const csvRows = [
       [
         "SKU",
         "Name",
+        "Location",
         "Category",
         "Quantity",
         "Min Stock",
         "Price (KES)",
         "Status",
       ],
-      ...selectedProducts.map((p) => {
-        let totalQty = p.quantity;
-        let minQty = p.min_stock;
-
-        const variants = variantsByProduct.get(p.id);
-        if (variants && variants.length > 0) {
-          totalQty = variants.reduce((sum, v) => sum + v.quantity, 0);
-          minQty = Math.max(...variants.map((v) => v.min_stock));
-        }
-
-        const status = totalQty <= minQty ? "Low Stock" : "In Stock";
+      ...rowsToExport.map((row) => {
+        const p = row.product;
+        const minQty =
+          row.hasVariants && row.roomVariants.length > 0
+            ? Math.max(...row.roomVariants.map((v) => v.min_stock))
+            : p.min_stock;
+        const isLow = row.hasVariants
+          ? row.roomVariants.some((v) => v.quantity <= v.min_stock)
+          : row.roomQty <= minQty;
+        const status =
+          row.roomQty === 0 ? "Out of Stock" : isLow ? "Low Stock" : "In Stock";
 
         return [
           p.sku,
           p.name,
+          row.roomName ?? "—",
           p.category,
-          String(totalQty),
+          String(row.roomQty),
           String(minQty),
           p.price.toFixed(2),
           status,
         ];
       }),
     ];
-    const csv = rows.map((r) => r.map(escapeCsvField).join(",")).join("\n");
+    const csv = csvRows.map((r) => r.map(escapeCsvField).join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `inventory-selected-${new Date().toISOString().split("T")[0]}.csv`;
+    a.download = `${filenamePrefix}-${new Date().toISOString().split("T")[0]}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  // Export selected products (per-location rows) as CSV
+  const handleExportSelected = () => {
+    const selectedLocationRows = locationRows.filter((r) =>
+      selectedIds.has(r.product.id),
+    );
+    if (selectedLocationRows.length === 0) return;
+    exportRowsToCsv(selectedLocationRows, "inventory-selected");
     toast.success(
-      `Exported ${selectedProducts.length} selected products to CSV.`,
+      `Exported ${selectedLocationRows.length} location row${selectedLocationRows.length !== 1 ? "s" : ""} to CSV.`,
     );
   };
 
@@ -335,9 +372,12 @@ export default function InventoryPage() {
           <p className="text-sm" style={{ color: "var(--color-ink-tertiary)" }}>
             {totalPieces} total pieces
             {lowStockCount > 0 && (
-              <span className="badge badge-warning ml-2">
+              <Link
+                href="/stock-alerts"
+                className="badge badge-warning ml-2 hover:opacity-85 transition-opacity"
+              >
                 {lowStockCount} low stock
-              </span>
+              </Link>
             )}
             {selectedIds.size > 0 && (
               <span className="badge badge-info ml-2">
@@ -349,55 +389,9 @@ export default function InventoryPage() {
         <div className="flex items-center gap-2 flex-shrink-0">
           <button
             type="button"
-            onClick={() => {
-              const escapeCsvField = (f: string | number) =>
-                `"${String(f).replace(/"/g, '""')}"`;
-              const rows = [
-                [
-                  "SKU",
-                  "Name",
-                  "Category",
-                  "Quantity",
-                  "Min Stock",
-                  "Price (KES)",
-                  "Status",
-                ],
-                ...filtered.map((p) => {
-                  let totalQty = p.quantity;
-                  let minQty = p.min_stock;
-
-                  const variants = variantsByProduct.get(p.id);
-                  if (variants && variants.length > 0) {
-                    totalQty = variants.reduce((sum, v) => sum + v.quantity, 0);
-                    minQty = Math.max(...variants.map((v) => v.min_stock));
-                  }
-
-                  const status = totalQty <= minQty ? "Low Stock" : "In Stock";
-
-                  return [
-                    p.sku,
-                    p.name,
-                    p.category,
-                    String(totalQty),
-                    String(minQty),
-                    p.price.toFixed(2),
-                    status,
-                  ];
-                }),
-              ];
-              const csv = rows
-                .map((r) => r.map(escapeCsvField).join(","))
-                .join("\n");
-              const blob = new Blob([csv], { type: "text/csv" });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement("a");
-              a.href = url;
-              a.download = `inventory-report-${new Date().toISOString().split("T")[0]}.csv`;
-              a.click();
-              URL.revokeObjectURL(url);
-            }}
+            onClick={() => exportRowsToCsv(filteredRows, "inventory-report")}
             className="btn btn-secondary"
-            disabled={filtered.length === 0}
+            disabled={filteredRows.length === 0}
             title="Export Excel/CSV"
           >
             <svg width="16" height="16" fill="none" viewBox="0 0 24 24">
@@ -454,7 +448,7 @@ export default function InventoryPage() {
         categories={categories}
       />
 
-      {/* Table */}
+      {/* Table / Mobile Cards */}
       {isLoading && products.length === 0 ? (
         <div className="card">
           {Array.from({ length: 6 }).map((_, i) => (
@@ -465,7 +459,7 @@ export default function InventoryPage() {
             />
           ))}
         </div>
-      ) : filtered.length === 0 ? (
+      ) : filteredRows.length === 0 ? (
         <div className="card p-12 text-center">
           <p
             className="text-lg mb-1"
@@ -490,30 +484,24 @@ export default function InventoryPage() {
       ) : (
         <>
           <InventoryMobileList
-            paginated={paginated}
-            variantsByProduct={variantsByProduct}
-            roomMap={roomMap}
-            locationQty={locationQty}
+            rows={paginatedRows}
+            totalFilteredCount={filteredRows.length}
             page={page}
             totalPages={totalPages}
-            filtered={filtered}
             PAGE_SIZE={PAGE_SIZE}
             selectedIds={selectedIds}
             onToggleSelect={handleToggleSelect}
             onSetPage={setPage}
             onDeleteClick={setDeletingProduct}
             onTransferClick={setTransferringProduct}
-            onRestockClick={setRestockingProduct}
-            onShowCustomer={setCustomerDisplayProduct}
+            onRestockClick={handleRestockClick}
+            onShowCustomer={setCustomerDisplayRow}
           />
           <InventoryTable
-            paginated={paginated}
-            variantsByProduct={variantsByProduct}
-            roomMap={roomMap}
-            locationQty={locationQty}
+            rows={paginatedRows}
+            totalFilteredCount={filteredRows.length}
             page={page}
             totalPages={totalPages}
-            filtered={filtered}
             PAGE_SIZE={PAGE_SIZE}
             selectedIds={selectedIds}
             isAllPageSelected={isAllPageSelected}
@@ -523,8 +511,8 @@ export default function InventoryPage() {
             onSetPage={setPage}
             onDeleteClick={setDeletingProduct}
             onTransferClick={setTransferringProduct}
-            onRestockClick={setRestockingProduct}
-            onShowCustomer={setCustomerDisplayProduct}
+            onRestockClick={handleRestockClick}
+            onShowCustomer={setCustomerDisplayRow}
           />
         </>
       )}
@@ -532,7 +520,7 @@ export default function InventoryPage() {
       {/* Bulk actions floating toolbar */}
       <BulkActionBar
         selectedCount={selectedIds.size}
-        totalFilteredCount={filtered.length}
+        totalFilteredCount={filteredProductIds.length}
         isAllFilteredSelected={isAllFilteredSelected}
         onSelectAllFiltered={handleSelectAllFiltered}
         onDeselectAll={handleDeselectAll}
@@ -599,7 +587,7 @@ export default function InventoryPage() {
 
       {restockingProduct && (
         <RestockModal
-          key={`restock-${restockingProduct.id}`}
+          key={`restock-${restockingProduct.id}-${restockingProduct.room_id ?? ""}`}
           product={restockingProduct}
           onClose={() => setRestockingProduct(null)}
         />
@@ -607,29 +595,25 @@ export default function InventoryPage() {
 
       {transferringProduct && (
         <TransferModal
-          key={transferringProduct.id}
+          key={`transfer-${transferringProduct.id}-${transferringProduct.room_id ?? ""}`}
           product={transferringProduct}
           onClose={() => setTransferringProduct(null)}
         />
       )}
 
-      {customerDisplayProduct && (
+      {customerDisplayRow && (
         <CustomerDisplayModal
-          isOpen={!!customerDisplayProduct}
+          isOpen={!!customerDisplayRow}
           item={{
-            id: customerDisplayProduct.id,
-            name: customerDisplayProduct.name,
-            sku: customerDisplayProduct.sku,
-            category: customerDisplayProduct.category,
-            price: customerDisplayProduct.price,
-            quantity: customerDisplayProduct.quantity,
-            size: customerDisplayProduct.size,
-            room_name:
-              rooms.find((r) => r.id === customerDisplayProduct.room_id)
-                ?.name || null,
-            variants: (
-              variantsByProduct.get(customerDisplayProduct.id) || []
-            ).map((v) => ({
+            id: customerDisplayRow.product.id,
+            name: customerDisplayRow.product.name,
+            sku: customerDisplayRow.product.sku,
+            category: customerDisplayRow.product.category,
+            price: customerDisplayRow.product.price,
+            quantity: customerDisplayRow.roomQty,
+            size: customerDisplayRow.product.size,
+            room_name: customerDisplayRow.roomName,
+            variants: customerDisplayRow.roomVariants.map((v) => ({
               id: v.id,
               size: v.size,
               sku: v.sku,
@@ -637,7 +621,7 @@ export default function InventoryPage() {
               price: v.price,
             })),
           }}
-          onClose={() => setCustomerDisplayProduct(null)}
+          onClose={() => setCustomerDisplayRow(null)}
           actionLabel="Sell in POS"
           onAction={() => {
             router.push("/pos");

@@ -4,14 +4,17 @@ import { useState, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { SearchBar } from "@/components/ui/SearchBar";
 import { ProductCard } from "@/components/pos/ProductCard";
+import { matchProduct, searchTerms } from "@/lib/products/productSearch";
 import {
   CustomerDisplayModal,
   type CustomerDisplayItem,
 } from "@/components/shop/CustomerDisplayModal";
 import {
-  useProductLocationsMap,
+  resolveProductLocations,
   type LevelRow,
+  type ProductLocation,
 } from "@/hooks/useInventoryLevels";
+import type { AddCartRoomOptions } from "@/hooks/useCart";
 import type { Product, ProductVariant, Room } from "@/types/app";
 
 // Only shown when a multi-size product is tapped — defer from initial POS bundle.
@@ -30,7 +33,22 @@ interface Props {
   rooms?: Room[];
   levels?: LevelRow[];
   variantsByProduct: Map<string, ProductVariant[]>;
-  onAdd: (product: Product, variant?: ProductVariant) => void;
+  onAdd: (
+    product: Product,
+    variant?: ProductVariant,
+    roomOpts?: AddCartRoomOptions,
+  ) => void;
+}
+
+export interface PosCardItem {
+  key: string;
+  product: Product;
+  displayProduct: Product;
+  roomId: string | null;
+  roomName: string | null;
+  hasVariants: boolean;
+  isSharedAcrossRooms: boolean;
+  displayLocations: ProductLocation[];
 }
 
 const INITIAL_LIMIT = 48;
@@ -47,26 +65,105 @@ export function ProductGrid({
 }: Props) {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
-  const [pickerProduct, setPickerProduct] = useState<Product | null>(null);
-  const [customerDisplayItem, setCustomerDisplayItem] =
-    useState<CustomerDisplayItem | null>(null);
+  const [roomFilter, setRoomFilter] = useState("all");
+  const [pickerState, setPickerState] = useState<{
+    product: Product;
+    initialRoomId: string | null;
+  } | null>(null);
+  const [customerDisplayState, setCustomerDisplayState] = useState<{
+    card: PosCardItem;
+    item: CustomerDisplayItem;
+  } | null>(null);
 
-  const locationsByProduct = useProductLocationsMap(products, levels, rooms);
+  const allCards = useMemo<PosCardItem[]>(() => {
+    const roomMap = new Map(rooms.map((r) => [r.id, r.name]));
+    const levelsByProduct = new Map<string, LevelRow[]>();
+    for (const l of levels) {
+      const arr = levelsByProduct.get(l.product_id);
+      if (arr) {
+        arr.push(l);
+      } else {
+        levelsByProduct.set(l.product_id, [l]);
+      }
+    }
+
+    const list: PosCardItem[] = [];
+
+    for (const p of products) {
+      if (p.is_archived) continue;
+      const pVariants = variantsByProduct.get(p.id) ?? [];
+      const hasVariants = pVariants.length > 0;
+      const fallbackQty = hasVariants
+        ? pVariants.reduce((sum, v) => sum + v.quantity, 0)
+        : p.quantity;
+
+      const allLocations = resolveProductLocations(
+        { id: p.id, room_id: p.room_id, quantity: fallbackQty },
+        levelsByProduct.get(p.id) ?? [],
+        roomMap,
+      );
+
+      if (allLocations.length === 0) {
+        if (roomFilter !== "all") continue;
+        list.push({
+          key: `${p.id}@unassigned`,
+          product: p,
+          displayProduct: {
+            ...p,
+            quantity: Math.max(0, fallbackQty),
+          },
+          roomId: null,
+          roomName: null,
+          hasVariants,
+          isSharedAcrossRooms: false,
+          displayLocations: [],
+        });
+        continue;
+      }
+
+      const visibleLocations =
+        roomFilter === "all"
+          ? allLocations
+          : allLocations.filter((l) => l.roomId === roomFilter);
+
+      const isSharedAcrossRooms = allLocations.length > 1;
+
+      for (const loc of visibleLocations) {
+        list.push({
+          key: `${p.id}@${loc.roomId}`,
+          product: p,
+          displayProduct: {
+            ...p,
+            quantity: loc.quantity,
+          },
+          roomId: loc.roomId,
+          roomName: loc.roomName,
+          hasVariants,
+          isSharedAcrossRooms,
+          displayLocations: [loc],
+        });
+      }
+    }
+
+    return list;
+  }, [products, variantsByProduct, levels, rooms, roomFilter]);
 
   const { filtered, isLimited, totalMatches } = useMemo(() => {
     const q = search.toLowerCase().trim();
-    const hasActiveFilter = q.length >= 2 || categoryFilter !== "all";
+    const terms = searchTerms(search);
+    const hasActiveFilter =
+      q.length >= 2 || categoryFilter !== "all" || roomFilter !== "all";
 
-    const matches = products.filter((p) => {
-      if (p.is_archived) return false;
+    const matches = allCards.filter((card) => {
       const matchCat =
-        categoryFilter === "all" || p.category === categoryFilter;
-      const pLocations = locationsByProduct.get(p.id) ?? [];
-      const matchQ =
-        !q ||
-        p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q) ||
-        pLocations.some((loc) => loc.roomName.toLowerCase().includes(q));
+        categoryFilter === "all" || card.product.category === categoryFilter;
+      // Name, size, SKU, category or location, in any combination.
+      const matchQ = matchProduct(
+        terms,
+        card.product,
+        variantsByProduct.get(card.product.id) ?? [],
+        card.roomName ?? "",
+      ).matches;
       return matchCat && matchQ;
     });
 
@@ -76,59 +173,114 @@ export function ProductGrid({
       isLimited: matches.length > limit,
       totalMatches: matches.length,
     };
-  }, [products, search, categoryFilter, locationsByProduct]);
+  }, [allCards, variantsByProduct, search, categoryFilter, roomFilter]);
 
-  function handleProductClick(product: Product) {
-    const variants = variantsByProduct.get(product.id);
-    if (variants && variants.length > 0) {
-      setPickerProduct(product);
-    } else {
-      onAdd(product);
+  function handleCardClick(card: PosCardItem) {
+    if (card.hasVariants) {
+      setPickerState({
+        product: card.product,
+        initialRoomId:
+          card.roomId ?? (roomFilter !== "all" ? roomFilter : null),
+      });
+      return;
     }
-  }
 
-  function handleShowCustomer(product: Product) {
-    const variants = variantsByProduct.get(product.id) || [];
-    const pLocations = locationsByProduct.get(product.id) ?? [];
-    const roomName =
-      pLocations.length > 1
-        ? pLocations.map((l) => `${l.roomName} (${l.quantity})`).join(" · ")
-        : (pLocations[0]?.roomName ?? null);
-
-    setCustomerDisplayItem({
-      id: product.id,
-      name: product.name,
-      sku: product.sku,
-      category: product.category,
-      price: product.price,
-      quantity: product.quantity,
-      size: product.size,
-      room_name: roomName,
-      variants: variants.map((v) => ({
-        id: v.id,
-        size: v.size,
-        sku: v.sku,
-        quantity: v.quantity,
-        price: v.price,
-      })),
+    onAdd(card.product, undefined, {
+      roomId: card.roomId ?? card.product.room_id ?? null,
+      roomName: card.roomName,
+      maxQuantity: card.displayProduct.quantity,
     });
   }
 
-  const pickerVariants = pickerProduct
-    ? (variantsByProduct.get(pickerProduct.id) ?? [])
+  function handleShowCustomer(card: PosCardItem) {
+    const rawVariants = variantsByProduct.get(card.product.id) ?? [];
+    const productLevels = levels.filter(
+      (l) => l.product_id === card.product.id,
+    );
+    const scopedVariants =
+      card.roomId && productLevels.length > 0
+        ? rawVariants.map((v) => {
+            const roomVarQty = productLevels
+              .filter((l) => l.room_id === card.roomId && l.variant_id === v.id)
+              .reduce((sum, l) => sum + l.quantity, 0);
+            return {
+              id: v.id,
+              size: v.size,
+              sku: v.sku,
+              quantity: Math.max(0, roomVarQty),
+              price: v.price,
+            };
+          })
+        : rawVariants.map((v) => ({
+            id: v.id,
+            size: v.size,
+            sku: v.sku,
+            quantity: v.quantity,
+            price: v.price,
+          }));
+
+    setCustomerDisplayState({
+      card,
+      item: {
+        id: card.product.id,
+        name: card.product.name,
+        sku: card.product.sku,
+        category: card.product.category,
+        price: card.product.price,
+        quantity: card.displayProduct.quantity,
+        size: card.product.size,
+        room_name: card.roomName,
+        variants: scopedVariants,
+      },
+    });
+  }
+
+  const pickerVariants = pickerState
+    ? (variantsByProduct.get(pickerState.product.id) ?? [])
     : [];
 
   return (
     <div className="flex-1 flex flex-col min-w-0 pb-24 sm:pb-0">
-      <div className="flex flex-col gap-2 sm:flex-row sm:gap-3 mb-4">
+      <div className="flex flex-col gap-2 lg:flex-row lg:gap-3 mb-4">
         <SearchBar
           value={search}
           onChange={setSearch}
           placeholder="Search products..."
-          className="w-full sm:flex-1"
+          className="w-full lg:flex-1 lg:min-w-64"
           autoFocus
         />
         <div className="flex flex-wrap gap-1">
+          {rooms.length > 1 && (
+            <select
+              value={roomFilter}
+              onChange={(e) => setRoomFilter(e.target.value)}
+              className="select select-sm text-xs font-medium"
+              style={{
+                height: 32,
+                borderRadius: 8,
+                background:
+                  roomFilter !== "all"
+                    ? "var(--color-brand-50)"
+                    : "var(--color-surface-0)",
+                color:
+                  roomFilter !== "all"
+                    ? "var(--color-brand-700)"
+                    : "var(--color-ink-secondary)",
+                borderColor:
+                  roomFilter !== "all"
+                    ? "var(--color-brand-500)"
+                    : "var(--color-border-input)",
+              }}
+              aria-label="Filter by location"
+            >
+              <option value="all">All locations</option>
+              {rooms.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          )}
           {["all", ...categories.map((c) => c.name)].map((cat) => (
             <button
               key={cat}
@@ -176,21 +328,18 @@ export function ProductGrid({
         ) : (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 stagger">
-              {filtered.map((product) => {
-                const hasVariants =
-                  (variantsByProduct.get(product.id)?.length ?? 0) > 0;
-                return (
-                  <div key={product.id} className="animate-fade-in-up h-full">
-                    <ProductCard
-                      product={product}
-                      hasVariants={hasVariants}
-                      locations={locationsByProduct.get(product.id)}
-                      onAdd={() => handleProductClick(product)}
-                      onShowCustomer={() => handleShowCustomer(product)}
-                    />
-                  </div>
-                );
-              })}
+              {filtered.map((card) => (
+                <div key={card.key} className="animate-fade-in-up h-full">
+                  <ProductCard
+                    product={card.displayProduct}
+                    hasVariants={card.hasVariants}
+                    locations={card.displayLocations}
+                    highlightLocation={card.isSharedAcrossRooms}
+                    onAdd={() => handleCardClick(card)}
+                    onShowCustomer={() => handleShowCustomer(card)}
+                  />
+                </div>
+              ))}
             </div>
             {isLimited && (
               <p
@@ -205,34 +354,48 @@ export function ProductGrid({
         )}
       </div>
 
-      {pickerProduct && (
+      {pickerState && (
         <VariantPickerModal
-          product={pickerProduct}
+          product={pickerState.product}
           variants={pickerVariants}
-          onSelect={(variant) => onAdd(pickerProduct, variant)}
-          onClose={() => setPickerProduct(null)}
+          rooms={rooms}
+          levels={levels}
+          initialRoomId={pickerState.initialRoomId}
+          onSelect={(variant, roomSelection) =>
+            onAdd(pickerState.product, variant, roomSelection)
+          }
+          onClose={() => setPickerState(null)}
         />
       )}
 
-      {customerDisplayItem && (
+      {customerDisplayState && (
         <CustomerDisplayModal
-          item={customerDisplayItem}
-          isOpen={!!customerDisplayItem}
-          onClose={() => setCustomerDisplayItem(null)}
+          item={customerDisplayState.item}
+          isOpen={!!customerDisplayState}
+          onClose={() => setCustomerDisplayState(null)}
           actionLabel="Add to Sale"
-          onAction={(item, variant) => {
-            const rawProduct = products.find((p) => p.id === item.id);
-            if (rawProduct) {
-              if (variant) {
-                const rawVariant = variantsByProduct
-                  .get(rawProduct.id)
-                  ?.find((v) => v.id === variant.id);
-                onAdd(rawProduct, rawVariant);
-              } else {
-                onAdd(rawProduct);
+          onAction={(_item, variant) => {
+            const activeCard = customerDisplayState.card;
+            setCustomerDisplayState(null);
+            if (variant) {
+              const rawVariant = variantsByProduct
+                .get(activeCard.product.id)
+                ?.find((v) => v.id === variant.id);
+              if (rawVariant && variant.quantity > 0) {
+                onAdd(activeCard.product, rawVariant, {
+                  roomId: activeCard.roomId,
+                  roomName: activeCard.roomName,
+                  maxQuantity: variant.quantity,
+                });
+                return;
               }
+              setPickerState({
+                product: activeCard.product,
+                initialRoomId: activeCard.roomId,
+              });
+              return;
             }
-            setCustomerDisplayItem(null);
+            handleCardClick(activeCard);
           }}
         />
       )}

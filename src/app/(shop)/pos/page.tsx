@@ -11,8 +11,10 @@ import { useInventoryLevels } from "@/hooks/useInventoryLevels";
 import { useRecordSale } from "@/hooks/useSales";
 import { useCustomers, useCreateCustomer } from "@/hooks/useCustomers";
 import { useCart } from "@/hooks/useCart";
+import { unpricedLines } from "@/lib/pos/unpriced";
+import { ZeroPriceSaleModal } from "@/components/pos/ZeroPriceSaleModal";
 import { useShopVariants } from "@/hooks/useVariants";
-import { useSubscription } from "@/hooks/useSubscription";
+import { useShopLimits } from "@/hooks/useShopLimits";
 import { LimitWarningBanner } from "@/components/shop/LimitWarningBanner";
 import { createClient } from "@/lib/supabase/client";
 import { captureException } from "@/lib/monitoring/sentry";
@@ -147,7 +149,7 @@ function checkoutReducer(
 export default function POSPage() {
   const shopId = useAuthStore(selectShopId);
   const user = useAuthStore(selectUser);
-  const { sub } = useSubscription();
+  const { limits } = useShopLimits();
   const { data: products = [], isLoading } = useProducts(shopId);
 
   // Monthly sales count for limit warning
@@ -199,6 +201,7 @@ export default function POSPage() {
   }, [allVariants]);
 
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [zeroPriceConfirmOpen, setZeroPriceConfirmOpen] = useState(false);
   const [state, dispatch] = useReducer(checkoutReducer, initial);
   const {
     paymentMethod,
@@ -254,6 +257,18 @@ export default function POSPage() {
       return;
     }
 
+    // Never charge KES 0 silently: a line without a price needs a deliberate
+    // decision (set a price on the line, or confirm it is free).
+    if (unpricedLines(items).length > 0) {
+      setZeroPriceConfirmOpen(true);
+      return;
+    }
+
+    await submitSale();
+  }
+
+  async function submitSale() {
+    if (!shopId || !user || items.length === 0) return;
     try {
       const result = await recordSale({
         shopId,
@@ -306,12 +321,12 @@ export default function POSPage() {
   }
 
   const salesLimitItems =
-    sub && monthlySales !== null
+    limits && monthlySales !== null
       ? [
           {
             label: "sales this month",
             current: monthlySales,
-            max: sub.plan.maxSalesPerMonth,
+            max: limits.maxSalesPerMonth,
           },
         ]
       : [];
@@ -324,7 +339,7 @@ export default function POSPage() {
           upgradeHref="/billing?plan=pro"
         />
       )}
-      <div className="flex flex-col sm:flex-row gap-6 sm:h-[calc(100vh-7rem)]">
+      <div className="flex flex-col sm:flex-row gap-6 sm:h-[calc(100dvh-var(--header-h)-2rem)]">
         <ProductGrid
           products={products}
           isLoading={isLoading}
@@ -336,6 +351,7 @@ export default function POSPage() {
         />
         <CartPanel
           items={items}
+          rooms={rooms}
           total={total}
           grandTotal={grandTotal}
           onClear={clear}
@@ -385,6 +401,17 @@ export default function POSPage() {
           onMobileClose={() => setMobileCartOpen(false)}
         />
       </div>
+      {zeroPriceConfirmOpen && (
+        <ZeroPriceSaleModal
+          lines={unpricedLines(items)}
+          totalIsZero={grandTotal <= 0}
+          onBack={() => setZeroPriceConfirmOpen(false)}
+          onConfirm={() => {
+            setZeroPriceConfirmOpen(false);
+            void submitSale();
+          }}
+        />
+      )}
       <MobileCartBar
         itemCount={items.length}
         grandTotal={grandTotal}

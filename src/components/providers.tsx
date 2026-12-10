@@ -1,28 +1,18 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { flushQueue } from "@/lib/sync/queue";
+import { useEffect, useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { flushOtherOwnQueues, flushQueue } from "@/lib/sync/queue";
 import { useAuthStore } from "@/stores/authStore";
-
-function makeQueryClient() {
-  return new QueryClient({
-    defaultOptions: {
-      queries: {
-        staleTime: 60 * 1000,
-        retry: 3,
-      },
-    },
-  });
-}
-
-let browserQueryClient: QueryClient | undefined;
-
-function getQueryClient() {
-  if (typeof window === "undefined") return makeQueryClient();
-  if (!browserQueryClient) browserQueryClient = makeQueryClient();
-  return browserQueryClient;
-}
+import { createClient } from "@/lib/supabase/client";
+import {
+  adoptPendingQueryClient,
+  getCurrentQueryClient,
+  getQueryClientSnapshot,
+  handleAuthIdentityEvent,
+  subscribeQueryClient,
+} from "@/lib/query/client";
 
 function requestSync() {
   if (!("serviceWorker" in navigator)) return;
@@ -46,7 +36,36 @@ function requestSync() {
 }
 
 export function Providers({ children }: { children: ReactNode }) {
-  const queryClient = getQueryClient();
+  // One React Query client per authenticated identity (lib/query/client.ts): it is replaced on
+  // sign-out and when a different user signs in, so no cache entry of one account is readable by
+  // the next. Components get the current one from context.
+  const [querySnapshot, setQuerySnapshot] = useState(getQueryClientSnapshot);
+  const queryClient = querySnapshot.client;
+
+  // After a sign-out React keeps the old client until the old pages are gone; a route change means
+  // they are (see adoptPendingQueryClient). The provider re-renders with the current client then.
+  const pathname = usePathname();
+  useEffect(() => {
+    adoptPendingQueryClient();
+  }, [pathname]);
+
+  useEffect(() => {
+    const sync = () => setQuerySnapshot(getQueryClientSnapshot());
+    const unsubscribe = subscribeQueryClient(sync);
+    sync(); // a replacement between the first render and this effect
+    return unsubscribe;
+  }, []);
+
+  // Identity changes, for every route group (login, shop, admin). The callback is synchronous on
+  // purpose: awaiting Supabase calls inside onAuthStateChange can deadlock the auth lock.
+  useEffect(() => {
+    const {
+      data: { subscription },
+    } = createClient().auth.onAuthStateChange((event, session) => {
+      handleAuthIdentityEvent(event, session?.user?.id);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
 
   // Note: Zustand rehydration is handled exclusively in ShopLayout.init()
   // after hydration is complete. Do NOT call rehydrate() here — it would
@@ -95,6 +114,9 @@ export function Providers({ children }: { children: ReactNode }) {
         const shopId = useAuthStore.getState().shopId;
         if (shopId) {
           flushQueue(shopId).catch(console.warn);
+          // Entries of shops that are not the active one (e.g. after removal)
+          // go through the same server-authorized path; see ownEntries.ts.
+          flushOtherOwnQueues(shopId).catch(console.warn);
         }
       }
     };
@@ -111,14 +133,18 @@ export function Providers({ children }: { children: ReactNode }) {
     const interval = setInterval(() => {
       const shopId = useAuthStore.getState().shopId;
       if (shopId && navigator.onLine) {
+        flushOtherOwnQueues(shopId).catch(console.warn);
         flushQueue(shopId)
           .then(() => {
-            queryClient.invalidateQueries({
+            // The client of the identity that is current NOW (it may have been replaced while
+            // the flush ran).
+            const qc = getCurrentQueryClient();
+            qc.invalidateQueries({
               predicate: (query) =>
                 query.queryKey[0] === "dashboard-today-sales" &&
                 query.queryKey[1] === shopId,
             });
-            queryClient.invalidateQueries({
+            qc.invalidateQueries({
               predicate: (query) =>
                 query.queryKey[0] === "dashboard-monthly-sales-count" &&
                 query.queryKey[1] === shopId,
@@ -128,7 +154,7 @@ export function Providers({ children }: { children: ReactNode }) {
       }
     }, 30000);
     return () => clearInterval(interval);
-  }, [queryClient]);
+  }, []);
 
   // Listen for manual sync clearing to invalidate UI state
   useEffect(() => {
@@ -136,8 +162,9 @@ export function Providers({ children }: { children: ReactNode }) {
       const customEvent = e as CustomEvent;
       const shopId = customEvent.detail?.shopId;
       if (shopId) {
-        queryClient.invalidateQueries({ queryKey: ["products", shopId] });
-        queryClient.invalidateQueries({
+        const qc = getCurrentQueryClient();
+        qc.invalidateQueries({ queryKey: ["products", shopId] });
+        qc.invalidateQueries({
           queryKey: ["variants", "shop", shopId],
         });
       }
@@ -145,7 +172,7 @@ export function Providers({ children }: { children: ReactNode }) {
     window.addEventListener("autoshop_sync_cleared", handleSyncCleared);
     return () =>
       window.removeEventListener("autoshop_sync_cleared", handleSyncCleared);
-  }, [queryClient]);
+  }, []);
 
   // Prune old IndexedDB data every 24 hours
   useEffect(() => {
@@ -158,6 +185,8 @@ export function Providers({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    <QueryClientProvider key={querySnapshot.remountKey} client={queryClient}>
+      {children}
+    </QueryClientProvider>
   );
 }

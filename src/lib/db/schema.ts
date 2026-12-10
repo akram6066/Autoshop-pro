@@ -12,10 +12,12 @@ import type {
   POItem,
   Customer,
   CustomerPayment,
+  CustomerReturn,
   InventoryLevel,
   StockTransfer,
   InventoryMovement,
 } from "@/types/app";
+import { classifyLegacyQueue } from "@/lib/sync/legacyOwnership";
 
 // ─── AutoShop Database ────────────────────────────────────────────────────────
 
@@ -35,6 +37,7 @@ export class AutoShopDatabase extends Dexie {
   customer_payments!: Table<CustomerPayment>;
   inventory_levels!: Table<InventoryLevel>;
   stock_transfers!: Table<StockTransfer>;
+  customer_returns!: Table<CustomerReturn>;
 
   constructor() {
     super("AutoShopDB");
@@ -186,5 +189,55 @@ export class AutoShopDatabase extends Dexie {
       customers: "id, shop_id",
       customer_payments: "id, shop_id, customer_id",
     });
+
+    // V9 — Customer Returns
+    this.version(9).stores({
+      shops: "id",
+      rooms: "id, shop_id",
+      inventory_levels: "id, shop_id, room_id, product_id, variant_id",
+      stock_transfers: "id, from_shop_id, to_shop_id",
+      inventory_movements:
+        "id, shop_id, product_id, variant_id, movement_type, reference_id, idempotency_key, created_at",
+      products: "id, shop_id, room_id, category, sku, updated_at",
+      product_variants: "id, product_id",
+      sales: "id, shop_id, user_id, created_at, synced",
+      sale_items: "id, sale_id, product_id",
+      stock_movements: "id, shop_id, product_id, seq, synced, created_at",
+      sync_queue: "id, shop_id, command, status, created_at, [shop_id+status]",
+      purchase_orders: "id, shop_id, status, synced, created_at",
+      po_items: "id, po_id, product_id",
+      customers: "id, shop_id",
+      customer_payments: "id, shop_id, customer_id",
+      customer_returns:
+        "id, shop_id, customer_id, sale_id, product_id, created_at",
+    });
+
+    // V10 — Sync-queue ownership. Same stores as V9 (user_id is not indexed).
+    // Every pre-existing unsynced entry has no owner, so it is quarantined
+    // once, here, before any code can sync it. It is never assigned to the
+    // signed-in user; see src/lib/sync/legacyOwnership.ts.
+    this.version(10)
+      .stores({
+        shops: "id",
+        rooms: "id, shop_id",
+        inventory_levels: "id, shop_id, room_id, product_id, variant_id",
+        stock_transfers: "id, from_shop_id, to_shop_id",
+        inventory_movements:
+          "id, shop_id, product_id, variant_id, movement_type, reference_id, idempotency_key, created_at",
+        products: "id, shop_id, room_id, category, sku, updated_at",
+        product_variants: "id, product_id",
+        sales: "id, shop_id, user_id, created_at, synced",
+        sale_items: "id, sale_id, product_id",
+        stock_movements: "id, shop_id, product_id, seq, synced, created_at",
+        sync_queue:
+          "id, shop_id, command, status, created_at, [shop_id+status]",
+        purchase_orders: "id, shop_id, status, synced, created_at",
+        po_items: "id, po_id, product_id",
+        customers: "id, shop_id",
+        customer_payments: "id, shop_id, customer_id",
+        customer_returns:
+          "id, shop_id, customer_id, sale_id, product_id, created_at",
+      })
+      .upgrade((tx) => classifyLegacyQueue(tx.table("sync_queue")));
   }
 }

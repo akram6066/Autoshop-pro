@@ -16,6 +16,7 @@ import SetupCategoriesStep, {
   PRESET_COLORS,
 } from "./_components/SetupCategoriesStep";
 import SetupDoneStep from "./_components/SetupDoneStep";
+import { friendlyError } from "@/lib/api/errors";
 
 type Step = "shop" | "rooms" | "categories" | "done";
 
@@ -235,7 +236,12 @@ function SetupContent() {
             .eq("id", mainStoreRow.id)
             .eq("shop_id", createdShop.id);
           if (updateErr) {
-            setRoomsError(updateErr.message);
+            setRoomsError(
+              friendlyError(
+                updateErr,
+                "Could not save your rooms. Please try again.",
+              ),
+            );
             return;
           }
           remainingToInsert = rooms.slice(1);
@@ -253,7 +259,12 @@ function SetupContent() {
           )
           .select();
         if (error) {
-          setRoomsError(error.message);
+          setRoomsError(
+            friendlyError(
+              error,
+              "Could not create your rooms. Please try again.",
+            ),
+          );
           return;
         }
       }
@@ -414,26 +425,24 @@ function SetupContent() {
         <div className="mb-10 text-center animate-fade-in-up">
           <Image
             src="/logo-color.svg"
-            alt="AutoShop Pro"
-            width={260}
-            height={60}
+            alt="Kazivida"
+            width={218}
+            height={48}
             className="h-10 w-auto mx-auto mb-6 dark:hidden drop-shadow-sm"
-            style={{ width: "auto", height: "auto" }}
             priority
             loading="eager"
           />
           <Image
             src="/logo-dark.svg"
-            alt="AutoShop Pro"
-            width={260}
-            height={60}
+            alt="Kazivida"
+            width={218}
+            height={48}
             className="h-10 w-auto mx-auto mb-6 hidden dark:block drop-shadow-sm"
-            style={{ width: "auto", height: "auto" }}
             priority
             loading="eager"
           />
           <h1 className="font-display text-4xl mb-2 text-transparent bg-clip-text bg-gradient-to-br from-[var(--color-ink-primary)] to-[var(--color-ink-tertiary)]">
-            AutoShop Pro
+            Kazivida
           </h1>
           <p
             className="text-base"

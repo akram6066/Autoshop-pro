@@ -208,6 +208,12 @@ const SETTINGS_GROUPS: SettingsGroup[] = [
         description: "Manage storage and showroom locations",
         Icon: RoomIcon,
       },
+      {
+        href: "/settings/purchasing",
+        label: "Purchasing & suppliers",
+        description: "Turn supplier purchases and costs on or off",
+        Icon: ShopIcon,
+      },
     ],
   },
   {

@@ -23,6 +23,13 @@ vi.mock("@/lib/supabase/client", () => ({
 global.fetch = vi.fn();
 
 import { getDb } from "@/lib/db/instance";
+import { setSessionUserId } from "@/lib/sync/ownership";
+
+// Queue entries are owned: fixtures belong to the signed-in test user.
+const USER = "00000000-0000-4000-8000-0000000000aa";
+beforeEach(() => {
+  setSessionUserId(USER);
+});
 
 // ─── getQueueCounts ───────────────────────────────────────────────────────────
 
@@ -50,10 +57,10 @@ describe("getQueueCounts", () => {
     const mockDb = {
       sync_queue: {
         toArray: vi.fn().mockResolvedValue([
-          { shop_id: "shop-1", status: "pending" },
-          { shop_id: "shop-1", status: "pending" },
-          { shop_id: "shop-1", status: "pending" },
-          { shop_id: "shop-1", status: "failed" },
+          { shop_id: "shop-1", status: "pending", user_id: USER },
+          { shop_id: "shop-1", status: "pending", user_id: USER },
+          { shop_id: "shop-1", status: "pending", user_id: USER },
+          { shop_id: "shop-1", status: "failed", user_id: USER },
         ]),
       },
     };
@@ -73,8 +80,8 @@ describe("retryFailed", () => {
   it("resets failed items to pending with 0 attempts", async () => {
     const mockUpdate = vi.fn().mockResolvedValue(undefined);
     const failedItems = [
-      { id: "a", attempts: 5, status: "failed" },
-      { id: "b", attempts: 5, status: "failed" },
+      { id: "a", attempts: 5, status: "failed", user_id: USER },
+      { id: "b", attempts: 5, status: "failed", user_id: USER },
     ];
 
     const mockDb = {
@@ -115,6 +122,7 @@ describe("flushQueue", () => {
       sync_queue: {
         where: vi.fn().mockReturnValue({
           equals: vi.fn().mockReturnValue({
+            toArray: vi.fn().mockResolvedValue([]),
             sortBy: vi.fn().mockImplementation(async () => {
               flushCount++;
               await new Promise((r) => setTimeout(r, 50));
@@ -144,6 +152,7 @@ describe("flushQueue", () => {
         payload: {},
         attempts: 0,
         created_at: "2026-01-01",
+        user_id: USER,
       },
       {
         id: "2",
@@ -151,16 +160,25 @@ describe("flushQueue", () => {
         payload: {},
         attempts: 0,
         created_at: "2026-01-01",
+        user_id: USER,
       },
     ];
 
     const mockDb = {
+      // Dexie runs the callback inside one transaction; here it just runs it
+      transaction: async (
+        _mode: string,
+        _tables: unknown,
+        fn: () => Promise<unknown>,
+      ) => fn(),
       sync_queue: {
         where: vi.fn().mockReturnValue({
           equals: vi.fn().mockReturnValue({
+            toArray: vi.fn().mockResolvedValue([]),
             sortBy: vi.fn().mockResolvedValue(pendingItems),
           }),
         }),
+        get: vi.fn(async (id: string) => pendingItems.find((p) => p.id === id)),
         update: mockUpdate,
       },
     };

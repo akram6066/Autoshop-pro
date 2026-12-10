@@ -14,6 +14,29 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
   ]),
   {
+    // Safety net: customers must never see a raw error message. Pass errors
+    // through friendlyError(err, "plain fallback") from "@/lib/api/errors".
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/test/**", "src/app/admin/**"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "CallExpression[callee.object.name='toast'][callee.property.name=/^(error|warning|message)$/] > MemberExpression[property.name='message']:not([object.computed=true])",
+          message:
+            "Do not show raw error.message in a toast. Use friendlyError(err, fallback).",
+        },
+        {
+          selector:
+            "CallExpression[callee.name=/^set\\w*(Error|Err|Msg|Message)$/] > MemberExpression.arguments[property.name='message']:not([object.computed=true])",
+          message:
+            "Do not put raw error.message in UI state. Use friendlyError(err, fallback).",
+        },
+      ],
+    },
+  },
+  {
     rules: {
       "@typescript-eslint/no-unused-vars": [
         "warn",

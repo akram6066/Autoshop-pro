@@ -1,10 +1,10 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import { useMemo, type ComponentProps } from "react";
 import { CartRow } from "@/components/pos/CartRow";
 import { CustomerSelector } from "@/components/pos/CustomerSelector";
 import { formatCurrency } from "@/lib/utils";
-import type { PaymentMethod } from "@/types/app";
+import type { PaymentMethod, Room } from "@/types/app";
 import { CartItemList } from "./CartItemList";
 import { DeliverySection } from "./DeliverySection";
 import { CartSummary } from "./CartSummary";
@@ -16,6 +16,7 @@ type CustomerSelectorProps = ComponentProps<typeof CustomerSelector>;
 
 interface Props {
   items: CartItem[];
+  rooms?: Room[];
   total: number;
   grandTotal: number;
   onClear: () => void;
@@ -53,6 +54,7 @@ interface Props {
 
 export function CartPanel({
   items,
+  rooms = [],
   total,
   grandTotal,
   onClear,
@@ -176,6 +178,10 @@ export function CartPanel({
         <div className="flex-1 overflow-y-auto px-4">
           <CartItemList
             items={items}
+            roomMap={useMemo(
+              () => new Map(rooms.map((r) => [r.id, r.name])),
+              [rooms],
+            )}
             onQtyChange={onQtyChange}
             onRemove={onRemove}
             onPriceEdit={onPriceEdit}

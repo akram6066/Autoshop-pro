@@ -5,6 +5,7 @@ import { logRequest } from "@/lib/api/logger";
 import { staffInviteSchema } from "@/lib/validations/api";
 import { withAuth } from "@/lib/api/with-auth";
 import { adminDb } from "@/lib/admin/db";
+import { FREE_PLAN_LIMITS } from "@/lib/plans";
 
 export const POST = withAuth(
   async (request: NextRequest, { user, supabase }) => {
@@ -40,14 +41,15 @@ export const POST = withAuth(
           .eq("shop_id", input.shop_id)
           .eq("user_id", user.id)
           .single(),
-        // Resolve the live plan limit from subscription_plans via the user's
-        // active subscription — not the hardcoded getLimits() map.
-        // Use adminClient to bypass RLS on the subscriptions table.
+        // Resolve the live plan limit from subscription_plans via the owner's
+        // subscription — checking that the subscription is actually active.
         adminClient
           .from("subscriptions")
-          .select("subscription_plans(max_staff_per_shop)")
+          .select(
+            "status, is_admin_override, trial_ends_at, current_period_end, subscription_plans!subscriptions_plan_id_fkey(max_staff_per_shop, price_kes)",
+          )
           .eq("user_id", user.id)
-          .single(),
+          .maybeSingle(),
         supabase
           .from("shop_members")
           .select("id", { count: "exact", head: true })
@@ -66,12 +68,40 @@ export const POST = withAuth(
         );
       }
 
-      const planData = (
-        planLimitRes.data as unknown as {
-          subscription_plans: { max_staff_per_shop: number } | null;
-        } | null
-      )?.subscription_plans;
-      const maxStaff = planData?.max_staff_per_shop ?? 3;
+      const subRow = planLimitRes.data as unknown as {
+        status: string;
+        is_admin_override: boolean;
+        trial_ends_at: string | null;
+        current_period_end: string | null;
+        subscription_plans:
+          | { max_staff_per_shop: number; price_kes?: number }
+          | Array<{ max_staff_per_shop: number; price_kes?: number }>
+          | null;
+      } | null;
+
+      const planData = Array.isArray(subRow?.subscription_plans)
+        ? subRow?.subscription_plans[0]
+        : subRow?.subscription_plans;
+
+      const now = Date.now();
+      const subIsActive = Boolean(
+        subRow &&
+        (subRow.is_admin_override ||
+          subRow.status === "free" ||
+          (subRow.status === "trial" &&
+            (planData?.price_kes === 0 ||
+              !subRow.trial_ends_at ||
+              new Date(subRow.trial_ends_at).getTime() > now)) ||
+          ((subRow.status === "active" || subRow.status === "cancelled") &&
+            subRow.current_period_end &&
+            new Date(subRow.current_period_end).getTime() > now)),
+      );
+
+      // Default to Free plan staff limit (2) when subscription is expired/missing.
+      // Missing or lapsed subscription: Free limits.
+      const maxStaff = subIsActive
+        ? (planData?.max_staff_per_shop ?? FREE_PLAN_LIMITS.maxStaffPerShop)
+        : FREE_PLAN_LIMITS.maxStaffPerShop;
       const currentStaff = (staffCountRes.count as number | null) ?? 0;
       if (currentStaff >= maxStaff) {
         return NextResponse.json(
@@ -82,6 +112,7 @@ export const POST = withAuth(
         );
       }
 
+      let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
       const createResult = await Promise.race([
         adminClient.auth.admin.createUser({
           email: input.email,
@@ -89,15 +120,22 @@ export const POST = withAuth(
           email_confirm: true,
           user_metadata: { full_name: input.full_name },
         }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("create_timeout")), 8000),
-        ),
-      ]).catch((err: unknown) => {
-        if (err instanceof Error && err.message === "create_timeout") {
-          return { data: null, error: { message: "create_timeout" } };
-        }
-        return { data: null, error: { message: String(err) } };
-      });
+        new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(
+            () => reject(new Error("create_timeout")),
+            8000,
+          );
+        }),
+      ])
+        .catch((err: unknown) => {
+          if (err instanceof Error && err.message === "create_timeout") {
+            return { data: null, error: { message: "create_timeout" } };
+          }
+          return { data: null, error: { message: String(err) } };
+        })
+        .finally(() => {
+          if (timeoutHandle) clearTimeout(timeoutHandle);
+        });
 
       if (
         createResult.error &&
@@ -158,13 +196,16 @@ export const POST = withAuth(
 
       // Run both DB writes in parallel — profile + shop membership.
       // Previously sequential: 2 × ~150ms = ~300ms. Now: ~150ms.
-      const [, memberUpsertErr] = await Promise.all([
-        adminClient.from("profiles").upsert({
-          id: staffUserId,
-          full_name: input.full_name,
-          role: "staff",
-          shop_id: input.shop_id,
-        }),
+      const [profileUpsertErr, memberUpsertErr] = await Promise.all([
+        adminClient
+          .from("profiles")
+          .upsert({
+            id: staffUserId,
+            full_name: input.full_name,
+            role: "staff",
+            shop_id: input.shop_id,
+          })
+          .then((r) => r.error),
         adminClient
           .from("shop_members")
           .upsert({
@@ -175,10 +216,14 @@ export const POST = withAuth(
           .then((r) => r.error),
       ]);
 
-      if (memberUpsertErr) {
-        const { message, status } = sanitizeError(memberUpsertErr, {
+      if (profileUpsertErr || memberUpsertErr) {
+        const writeErr = memberUpsertErr ?? profileUpsertErr;
+        const { message, status } = sanitizeError(writeErr, {
           log: (e) =>
-            console.error("[create-staff] shop_members upsert failed:", e),
+            console.error(
+              "[create-staff] profile/shop_members upsert failed:",
+              e,
+            ),
           fallback:
             "Account created but could not be added to shop. Contact support.",
         });

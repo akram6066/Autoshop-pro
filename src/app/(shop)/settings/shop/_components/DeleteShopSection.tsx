@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Section } from "../../_components/Section";
+import { friendlyError } from "@/lib/api/errors";
 
 interface Props {
   shopId: string;
@@ -35,7 +36,7 @@ export function DeleteShopSection({
     });
 
     if (rpcError) {
-      setError(rpcError.message ?? "Failed to delete shop. Try again.");
+      setError(friendlyError(rpcError, "Failed to delete shop. Try again."));
       setLoading(false);
       return;
     }
