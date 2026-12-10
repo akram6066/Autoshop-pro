@@ -34,6 +34,7 @@ import EmailConfirmBanner from "@/components/EmailConfirmBanner";
 import { PendingInviteBanner } from "@/components/shop/PendingInviteBanner";
 import { TrialBanner } from "@/components/TrialBanner";
 import { SuspendedBanner } from "@/components/SuspendedBanner";
+import { ReadOnlyBanner } from "@/components/ReadOnlyBanner";
 import { fetchAllProducts } from "@/lib/supabase/fetchAllProducts";
 import { isTransientAuthError } from "@/lib/auth/transientError";
 import type { Profile, Room, ShopWithRole } from "@/types/app";
@@ -376,6 +377,7 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
         {/* Not sticky: banners scroll away so they never permanently eat screen height */}
         <div>
           <SuspendedBanner />
+          <ReadOnlyBanner />
           <TrialBanner />
           <PendingInviteBanner />
           <EmailConfirmBanner />

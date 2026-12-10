@@ -90,6 +90,11 @@ const KNOWN_PATTERNS: Array<{
     status: 503,
   },
   {
+    pattern: /this account is view-only/i,
+    message: "You have view-only access, so you cannot change anything.",
+    status: 403,
+  },
+  {
     pattern: /not authorized for destination shop/i,
     message: "You can only move stock to another shop if you own both shops.",
     status: 403,

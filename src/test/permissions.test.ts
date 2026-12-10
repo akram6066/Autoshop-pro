@@ -15,7 +15,8 @@ import { useAuthStore, selectCan, selectPermissions } from "@/stores/authStore";
 describe("canDo (mirrors public.member_can)", () => {
   it("owners can do everything, even with every permission switched off", () => {
     const off = Object.fromEntries(PERMISSION_KEYS.map((k) => [k, false]));
-    for (const k of PERMISSION_KEYS) expect(canDo("owner", off, k)).toBe(true);
+    for (const k of PERMISSION_KEYS.filter((k) => k !== "read_only"))
+      expect(canDo("owner", off, k)).toBe(true);
   });
 
   it("staff get today's behaviour until the owner decides otherwise", () => {
@@ -56,6 +57,20 @@ describe("canDo (mirrors public.member_can)", () => {
     expect(sup.permissions.manage_products).toBe(true);
     expect(sup.permissions.view_reports).toBe(false);
     expect(sup.permissions.manage_prices).toBe(false);
+  });
+
+  it("view-only is a restriction: staff with it set are view-only, owners never are", () => {
+    expect(canDo("staff", { read_only: true }, "read_only")).toBe(true);
+    expect(canDo("staff", {}, "read_only")).toBe(false);
+    expect(canDo("owner", { read_only: true }, "read_only")).toBe(false);
+    expect(canDo(null, { read_only: true }, "read_only")).toBe(false);
+    const viewer = PERMISSION_PRESETS.find((p) => p.id === "viewer")!;
+    expect(viewer.permissions.read_only).toBe(true);
+    expect(
+      PERMISSION_PRESETS.filter((p) => p.id !== "viewer").every(
+        (p) => p.permissions.read_only === false,
+      ),
+    ).toBe(true);
   });
 
   it("presets are complete, and matchingPreset recognises them but not a custom mix", () => {
