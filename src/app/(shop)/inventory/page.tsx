@@ -40,6 +40,7 @@ import {
 import { CustomerDisplayModal } from "@/components/shop/CustomerDisplayModal";
 import { restockRoute } from "@/lib/inventory/restockTarget";
 import { matchProduct, searchTerms } from "@/lib/products/productSearch";
+import { withFuzzyFallback } from "@/lib/search/smartSearch";
 
 export default function InventoryPage() {
   const router = useRouter();
@@ -123,18 +124,26 @@ export default function InventoryPage() {
 
   const filteredRows = useMemo(() => {
     const terms = searchTerms(debouncedSearch);
-    const result = locationRows.filter((row) => {
-      const matchCat =
-        categoryFilter === "all" || row.product.category === categoryFilter;
-      // Name, size, SKU, category or location, in any combination.
-      const matchQ = matchProduct(
-        terms,
-        row.product,
-        variantsByProduct.get(row.product.id) ?? [],
-        row.roomName ?? "",
-      ).matches;
-      return matchCat && matchQ;
-    });
+    // Name, size, SKU, category or location, in any combination; one typo is tolerated only when
+    // nothing matches exactly. The list keeps the sort order the person chose.
+    const result = withFuzzyFallback(
+      locationRows,
+      terms.length > 0,
+      (row, opts) => {
+        const matchCat =
+          categoryFilter === "all" || row.product.category === categoryFilter;
+        return (
+          matchCat &&
+          matchProduct(
+            terms,
+            row.product,
+            variantsByProduct.get(row.product.id) ?? [],
+            row.roomName ?? "",
+            opts,
+          ).matches
+        );
+      },
+    );
 
     return [...result].sort((a, b) => {
       if (sortBy === "qty") {

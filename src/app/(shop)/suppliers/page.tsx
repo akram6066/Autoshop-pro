@@ -16,6 +16,8 @@ import { formatCurrency } from "@/lib/utils";
 
 type Filter = "all" | "active" | "inactive" | "owing";
 
+import { smartFilter, phoneFields } from "@/lib/search/smartSearch";
+
 export default function SuppliersPage() {
   const shopId = useAuthStore(selectShopId);
   const { data: suppliers = [], isLoading, isError } = useSuppliers(shopId);
@@ -41,17 +43,20 @@ export default function SuppliersPage() {
   const [paying, setPaying] = useState<Supplier | null>(null);
 
   const rows = useMemo(() => {
-    const q = search.toLowerCase().trim();
-    return suppliers.filter((s) => {
+    const byFilter = suppliers.filter((s) => {
       if (filter === "active" && !s.is_active) return false;
       if (filter === "inactive" && s.is_active) return false;
       if (filter === "owing" && !((summaries[s.id]?.outstanding ?? 0) > 0))
         return false;
-      if (!q) return true;
-      return [s.name, s.contact_person, s.phone, s.email].some((v) =>
-        v?.toLowerCase().includes(q),
-      );
+      return true;
     });
+    // Words in any order across name, contact, phone and email.
+    return smartFilter(
+      byFilter,
+      search,
+      (s) => [s.name, s.contact_person, s.email, ...phoneFields(s.phone)],
+      (s) => s.name,
+    );
   }, [suppliers, summaries, search, filter]);
 
   const totalOwed = Object.values(summaries).reduce(

@@ -4,6 +4,11 @@ import type {
   Product,
   ProductVariant,
 } from "@/types/app";
+import {
+  searchTerms,
+  fieldsMatchAll,
+  withFuzzyFallback,
+} from "@/lib/search/smartSearch";
 
 export const DASHBOARD_LOW_STOCK_PREVIEW_LIMIT = 5;
 export const LOW_STOCK_PAGE_SIZE = 25;
@@ -324,32 +329,27 @@ export function filterLowStockItems(
     roomMap?: ReadonlyMap<string, string>;
   },
 ): LowStockProduct[] {
-  const q = search.trim().toLowerCase();
+  const terms = searchTerms(search);
 
-  return items.filter((item) => {
+  const byFilters = items.filter((item) => {
     if (status === "out" && item.quantity > 0) return false;
     if (status === "low" && item.quantity <= 0) return false;
     if (roomId !== "all" && item.room_id !== roomId) return false;
     if (category !== "all" && item.category !== category) return false;
-
-    if (q) {
-      const roomName =
-        item.room_id && roomMap ? roomMap.get(item.room_id) : undefined;
-      const haystacks = [
-        item.name,
-        item.baseName,
-        item.sku,
-        item.size,
-        item.category,
-        roomName,
-      ];
-      const matches = haystacks.some(
-        (val) => typeof val === "string" && val.toLowerCase().includes(q),
-      );
-      if (!matches) return false;
-    }
-
     return true;
+  });
+  if (terms.length === 0) return byFilters;
+
+  // Name, size, SKU, category and location in any combination (every word must match);
+  // one typo is tolerated only when nothing matches exactly.
+  return withFuzzyFallback(byFilters, true, (item, opts) => {
+    const roomName =
+      item.room_id && roomMap ? roomMap.get(item.room_id) : undefined;
+    return fieldsMatchAll(
+      terms,
+      [item.name, item.baseName, item.sku, item.size, item.category, roomName],
+      opts,
+    );
   });
 }
 

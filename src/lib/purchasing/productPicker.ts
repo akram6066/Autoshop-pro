@@ -6,6 +6,13 @@
  * option sets product_id AND variant_id in one step. A product without sizes is one option.
  */
 
+import {
+  searchTerms,
+  textMatchesAll,
+  withFuzzyFallback,
+  sortByRelevance,
+} from "@/lib/search/smartSearch";
+
 export interface PickerProduct {
   id: string;
   name: string;
@@ -111,16 +118,18 @@ export function filterPickerOptions(
   opts: { limit?: number; keepKey?: string } = {},
 ): PickerOption[] {
   const limit = opts.limit ?? 20;
-  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const out: PickerOption[] = [];
-  for (const o of options) {
-    if (o.archived && o.key !== opts.keepKey) continue;
-    if (terms.length > 0 && !terms.every((t) => o.haystack.includes(t)))
-      continue;
-    out.push(o);
-    if (out.length >= limit) break;
-  }
-  return out;
+  const terms = searchTerms(query);
+  const offered = options.filter((o) => !o.archived || o.key === opts.keepKey);
+  if (terms.length === 0) return offered.slice(0, limit);
+  // Exact matches first (any word order, sizes ignoring punctuation); one typo is tolerated only
+  // when nothing matches exactly. The closest matches come first.
+  const found = withFuzzyFallback(offered, true, (o, m) =>
+    textMatchesAll(terms, o.haystack, m),
+  );
+  return sortByRelevance(found, terms, (o) => `${o.name} ${o.detail}`).slice(
+    0,
+    limit,
+  );
 }
 
 /** The first OTHER line (1-based number) that already has this product + size, or null. */

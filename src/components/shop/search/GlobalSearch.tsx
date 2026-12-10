@@ -17,7 +17,7 @@ import {
 } from "@/components/shop/CustomerDisplayModal";
 import { SearchResultCard } from "./SearchResultCard";
 import { useGlobalSearchData } from "./useGlobalSearch";
-import { searchCatalog, type SearchHit } from "./searchCatalog";
+import { searchCatalogs, type SearchHit } from "./searchCatalog";
 
 const MAX_RESULTS = 50;
 
@@ -124,7 +124,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
   }, []);
 
   const { hits, total } = useMemo(() => {
-    const all = catalogs.flatMap((c) => searchCatalog(c, deferredQuery));
+    const all = searchCatalogs(catalogs, deferredQuery);
     return { hits: all.slice(0, MAX_RESULTS), total: all.length };
   }, [catalogs, deferredQuery]);
 

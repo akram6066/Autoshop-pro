@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { SearchBar } from "@/components/ui/SearchBar";
 import { ProductCard } from "@/components/pos/ProductCard";
 import { matchProduct, searchTerms } from "@/lib/products/productSearch";
+import { withFuzzyFallback, sortByRelevance } from "@/lib/search/smartSearch";
 import {
   CustomerDisplayModal,
   type CustomerDisplayItem,
@@ -154,18 +155,32 @@ export function ProductGrid({
     const hasActiveFilter =
       q.length >= 2 || categoryFilter !== "all" || roomFilter !== "all";
 
-    const matches = allCards.filter((card) => {
-      const matchCat =
-        categoryFilter === "all" || card.product.category === categoryFilter;
-      // Name, size, SKU, category or location, in any combination.
-      const matchQ = matchProduct(
-        terms,
-        card.product,
-        variantsByProduct.get(card.product.id) ?? [],
-        card.roomName ?? "",
-      ).matches;
-      return matchCat && matchQ;
-    });
+    // Name, size, SKU, category or location, in any combination; a typo is tolerated only when
+    // nothing matches exactly, and the closest matches come first.
+    const found = withFuzzyFallback(
+      allCards,
+      terms.length > 0,
+      (card, opts) => {
+        const matchCat =
+          categoryFilter === "all" || card.product.category === categoryFilter;
+        return (
+          matchCat &&
+          matchProduct(
+            terms,
+            card.product,
+            variantsByProduct.get(card.product.id) ?? [],
+            card.roomName ?? "",
+            opts,
+          ).matches
+        );
+      },
+    );
+    const matches = sortByRelevance(
+      found,
+      terms,
+      (card) =>
+        `${card.product.name} ${card.product.size ?? ""} ${card.product.sku ?? ""}`,
+    );
 
     const limit = hasActiveFilter ? SEARCH_LIMIT : INITIAL_LIMIT;
     return {

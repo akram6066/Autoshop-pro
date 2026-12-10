@@ -1,5 +1,9 @@
 import type { Product, ProductVariant, ShopWithRole } from "@/types/app";
-import { matchProduct, searchTerms } from "@/lib/products/productSearch";
+import {
+  matchProduct,
+  searchTerms,
+  productRelevance,
+} from "@/lib/products/productSearch";
 
 /** Everything searchable for one shop. */
 export interface ShopCatalog {
@@ -34,11 +38,13 @@ export function groupVariants(
 /**
  * Every whitespace-separated term must match somewhere in the product
  * (name / category / SKU) or one of its variants (size / SKU), so
- * "michelin 205/55" narrows instead of returning nothing.
+ * "michelin 205/55" narrows instead of returning nothing. Strict unless `opts.fuzzy`
+ * (one typo per word) is set; use {@link searchCatalogs} to get the fallback and ranking.
  */
 export function searchCatalog(
   catalog: ShopCatalog,
   query: string,
+  opts: { fuzzy?: boolean } = {},
 ): SearchHit[] {
   const terms = searchTerms(query);
   if (terms.length === 0) return [];
@@ -51,6 +57,8 @@ export function searchCatalog(
       terms,
       product,
       variants,
+      "",
+      opts,
     );
     if (!matches) continue;
 
@@ -67,4 +75,30 @@ export function searchCatalog(
     });
   }
   return hits;
+}
+
+/**
+ * Searches every shop at once. Exact matches only; if no shop has any, one typo per word is
+ * tolerated everywhere. The closest matches come first across ALL shops (ties keep the order
+ * of `catalogs`, so the active shop stays ahead).
+ */
+export function searchCatalogs(
+  catalogs: readonly ShopCatalog[],
+  query: string,
+): SearchHit[] {
+  const terms = searchTerms(query);
+  if (terms.length === 0) return [];
+  const strict = catalogs.flatMap((c) => searchCatalog(c, query));
+  const found =
+    strict.length > 0
+      ? strict
+      : catalogs.flatMap((c) => searchCatalog(c, query, { fuzzy: true }));
+  return found
+    .map((hit, index) => ({
+      hit,
+      index,
+      score: productRelevance(terms, hit.product),
+    }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map((x) => x.hit);
 }

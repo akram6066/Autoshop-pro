@@ -7,24 +7,19 @@
  * "205 55 16" and "20555r16" both find "205/55R16".
  */
 import type { Product, ProductVariant } from "@/types/app";
+import {
+  fold,
+  searchTerms,
+  textMatchesAll,
+  relevance,
+  type MatchOptions,
+} from "@/lib/search/smartSearch";
 
-const lower = (s: string | null | undefined) => (s ?? "").toLowerCase();
-/** Letters and digits only, for punctuation-insensitive comparison. */
-const compact = (s: string) => s.replace(/[^a-z0-9]/g, "");
-
-export function searchTerms(query: string): string[] {
-  return query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-}
-
-/** Does `hay` contain every term (exactly, or ignoring punctuation and spacing)? */
-function hasAll(hay: string, terms: string[]): boolean {
-  const hayCompact = compact(hay);
-  return terms.every((t) => {
-    if (hay.includes(t)) return true;
-    const tc = compact(t);
-    return tc.length >= 2 && hayCompact.includes(tc);
-  });
-}
+// Re-exported so existing imports keep working. The matching rules live in smartSearch.
+export { searchTerms };
+const lower = fold;
+const hasAll = (hay: string, terms: string[], opts: MatchOptions) =>
+  textMatchesAll(terms, hay, opts);
 
 export interface ProductSearchResult {
   matches: boolean;
@@ -36,13 +31,15 @@ export interface ProductSearchResult {
 
 /**
  * `extra` is anything else the caller wants searchable on the product line (e.g. the room /
- * location name). An empty query matches everything.
+ * location name). An empty query matches everything. `opts.fuzzy` allows one typo per word and
+ * is meant as a fallback when the strict search finds nothing.
  */
 export function matchProduct(
   terms: string[],
   product: Pick<Product, "name" | "sku" | "category" | "size">,
   variants: ProductVariant[] = [],
   extra = "",
+  opts: MatchOptions = {},
 ): ProductSearchResult {
   if (terms.length === 0)
     return { matches: true, productMatches: true, matchingVariants: [] };
@@ -57,10 +54,10 @@ export function matchProduct(
     lower(extra),
   ].join(" ");
 
-  const productMatches = hasAll(productHay, terms);
+  const productMatches = hasAll(productHay, terms, opts);
   const matchingVariants = hasVariants
     ? variants.filter((v) =>
-        hasAll(`${productHay} ${lower(v.size)} ${lower(v.sku)}`, terms),
+        hasAll(`${productHay} ${lower(v.size)} ${lower(v.sku)}`, terms, opts),
       )
     : [];
 
@@ -69,4 +66,15 @@ export function matchProduct(
     productMatches,
     matchingVariants,
   };
+}
+
+/** How well a product answers the query (higher is better); used only to order matches. */
+export function productRelevance(
+  terms: string[],
+  product: Pick<Product, "name" | "sku" | "size">,
+): number {
+  return relevance(
+    terms,
+    `${product.name} ${product.size ?? ""} ${product.sku ?? ""}`,
+  );
 }

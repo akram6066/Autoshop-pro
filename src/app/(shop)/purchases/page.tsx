@@ -17,6 +17,8 @@ const STATUSES: Array<[PurchaseStatus | "all", string]> = [
   ["cancelled", "Cancelled"],
 ];
 
+import { smartFilter } from "@/lib/search/smartSearch";
+
 export default function PurchasesPage() {
   const shopId = useAuthStore(selectShopId);
   const { data: purchases = [], isLoading, isError } = usePurchases(shopId);
@@ -24,13 +26,12 @@ export default function PurchasesPage() {
   const [status, setStatus] = useState<PurchaseStatus | "all">("all");
 
   const rows = useMemo(() => {
-    const q = search.toLowerCase().trim();
-    return purchases.filter(
-      (p) =>
-        (status === "all" || p.status === status) &&
-        (!q ||
-          p.supplier_name.toLowerCase().includes(q) ||
-          (p.reference ?? "").toLowerCase().includes(q)),
+    // Words in any order across supplier and invoice reference.
+    return smartFilter(
+      purchases.filter((p) => status === "all" || p.status === status),
+      search,
+      (p) => [p.supplier_name, p.reference],
+      (p) => p.supplier_name,
     );
   }, [purchases, search, status]);
 

@@ -1,10 +1,12 @@
 import { createClient } from "@/lib/supabase/client";
-import type { InventoryMovement, InventoryMovementType } from "@/types/app";
-import {
-  sanitizeSearchTerm,
-  typesForGroup,
-  type LedgerGroup,
-} from "./ledgerFilters";
+import type {
+  InventoryMovement,
+  InventoryMovementType,
+  ProductVariant,
+} from "@/types/app";
+import { typesForGroup, type LedgerGroup } from "./ledgerFilters";
+import { matchProduct, searchTerms } from "@/lib/products/productSearch";
+import { withFuzzyFallback } from "@/lib/search/smartSearch";
 
 export const LEDGER_PAGE_SIZE = 50;
 
@@ -36,18 +38,55 @@ const COLUMNS =
 export async function fetchLedgerPage(q: LedgerQuery): Promise<LedgerPage> {
   const supabase = createClient();
 
-  // Product search runs first and narrows the ledger to the matching products.
+  // Product search runs first and narrows the ledger to the matching products. It is the same
+  // smart matcher as POS and Inventory (name, size, SKU, category in any order), so the shop's
+  // products are fetched with their sizes and matched here.
   let productIds: string[] | null = null;
-  const term = q.search ? sanitizeSearchTerm(q.search) : "";
-  if (term) {
-    const { data, error } = await supabase
-      .from("products")
-      .select("id")
-      .eq("shop_id", q.shopId)
-      .or(`name.ilike.%${term}%,sku.ilike.%${term}%`)
-      .limit(200);
-    if (error) throw error;
-    productIds = (data ?? []).map((p) => p.id);
+  const terms = searchTerms(q.search ?? "");
+  if (terms.length > 0) {
+    type Row = {
+      id: string;
+      name: string;
+      sku: string | null;
+      category: string | null;
+      size: string | null;
+      product_variants: { size: string; sku: string | null }[] | null;
+    };
+    // The API returns at most 1000 rows per request, so page through the shop's products
+    // (stable order) instead of silently missing the ones past the first page.
+    const PAGE = 1000;
+    const rows: Row[] = [];
+    for (let from = 0; from < 10 * PAGE; from += PAGE) {
+      const { data, error } = await supabase
+        .from("products")
+        .select("id, name, sku, category, size, product_variants(size, sku)")
+        .eq("shop_id", q.shopId)
+        .order("id")
+        .range(from, from + PAGE - 1);
+      if (error) throw error;
+      const page = (data ?? []) as unknown as Row[];
+      rows.push(...page);
+      if (page.length < PAGE) break;
+    }
+    const matched = withFuzzyFallback(rows, true, (p, opts) => {
+      const variants = (p.product_variants ?? []).map((v) => ({
+        size: v.size,
+        sku: v.sku,
+      })) as unknown as ProductVariant[];
+      return matchProduct(
+        terms,
+        {
+          name: p.name,
+          sku: p.sku ?? "",
+          category: p.category ?? "",
+          size: p.size ?? "",
+        },
+        variants,
+        "",
+        opts,
+      ).matches;
+    });
+    productIds = matched.slice(0, 200).map((p) => p.id);
     if (productIds.length === 0) {
       return { rows: [], hasMore: false, noSearchMatch: true };
     }

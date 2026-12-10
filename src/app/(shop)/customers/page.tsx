@@ -12,6 +12,8 @@ import { CustomerStatsBar } from "./_components/CustomerStatsBar";
 import { CustomerList } from "./_components/CustomerList";
 import type { Customer } from "@/types/app";
 
+import { smartFilter, phoneFields } from "@/lib/search/smartSearch";
+
 export default function CustomersPage() {
   const shopId = useAuthStore(selectShopId);
   const user = useAuthStore((s) => s.user);
@@ -22,11 +24,12 @@ export default function CustomersPage() {
   const canDeleteCustomers = useCan("delete_customers");
 
   const filtered = useMemo(() => {
-    const q = search.toLowerCase().trim();
-    if (!q) return customers;
-    return customers.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) || (c.phone && c.phone.includes(q)),
+    // Words in any order across name and phone; phone numbers match in any format.
+    return smartFilter(
+      customers,
+      search,
+      (c) => [c.name, ...phoneFields(c.phone)],
+      (c) => c.name,
     );
   }, [customers, search]);
 
