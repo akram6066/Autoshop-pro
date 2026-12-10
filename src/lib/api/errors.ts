@@ -90,6 +90,11 @@ const KNOWN_PATTERNS: Array<{
     status: 503,
   },
   {
+    pattern: /not authorized for destination shop/i,
+    message: "You can only move stock to another shop if you own both shops.",
+    status: 403,
+  },
+  {
     pattern: /permission denied|not authorized|42501|unauthenticated/i,
     message: "You need owner permissions to do this.",
     status: 403,

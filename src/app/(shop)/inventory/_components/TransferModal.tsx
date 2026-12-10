@@ -17,6 +17,7 @@ import {
   toLocalDateTimeInputValue,
 } from "@/lib/validations/transfers";
 import { friendlyError } from "@/lib/api/errors";
+import { transferDestinationShops } from "@/lib/transfers/destinations";
 
 interface SelectOption {
   value: string;
@@ -539,12 +540,18 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
                           : "Choose a shop"
                       }
                       disabled={shops.length === 0}
-                      options={shops
-                        .filter((s) => s.id === currentShopId)
-                        .map((s) => ({
-                          value: s.id,
-                          label: `${s.name} (This Shop)`,
-                        }))}
+                      // This shop, plus the other shops the person OWNS when they own this one
+                      // too (the database refuses a transfer into any other shop).
+                      options={transferDestinationShops(
+                        shops,
+                        currentShopId,
+                      ).map((s) => ({
+                        value: s.id,
+                        label:
+                          s.id === currentShopId
+                            ? `${s.name} (This Shop)`
+                            : s.name,
+                      }))}
                     />
                   </Field>
 
