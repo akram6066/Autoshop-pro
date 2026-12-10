@@ -7,7 +7,9 @@ export const dynamic = "force-dynamic";
 
 export function GET() {
   const id =
-    process.env.NEXT_DEPLOYMENT_ID ?? process.env.VERCEL_GIT_COMMIT_SHA ?? "";
+    process.env.NEXT_DEPLOYMENT_ID ??
+    process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 12) ??
+    "";
   return NextResponse.json(
     { id },
     { headers: { "Cache-Control": "no-store, max-age=0" } },
