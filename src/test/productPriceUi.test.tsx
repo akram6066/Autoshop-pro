@@ -25,6 +25,7 @@ vi.mock("@/hooks/useProducts", () => ({
 }));
 vi.mock("@/hooks/useCategories", () => ({
   useCategories: () => ({ data: [{ id: "c1", name: "tires" }] }),
+  useCreateCategory: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock("@/stores/authStore", () => ({
   useAuthStore: (sel: (s: unknown) => unknown) =>

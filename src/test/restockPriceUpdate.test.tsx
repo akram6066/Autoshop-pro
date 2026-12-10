@@ -94,6 +94,7 @@ vi.mock("@/hooks/useProducts", () => ({
 }));
 vi.mock("@/hooks/useCategories", () => ({
   useCategories: () => ({ data: [{ id: "c", name: "Tire" }] }),
+  useCreateCategory: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock("@/hooks/useRooms", () => ({
   useRooms: () => ({

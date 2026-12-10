@@ -23,7 +23,8 @@ import {
 } from "@/hooks/useProducts";
 import { useRooms, useCreateRoom } from "@/hooks/useRooms";
 import { useCanSetPrices } from "@/hooks/useCanSetPrices";
-import { useCategories } from "@/hooks/useCategories";
+import { useCategories, useCreateCategory } from "@/hooks/useCategories";
+import { resolveCategoryName } from "@/lib/products/category";
 import { productSchema, variantSchema } from "@/lib/validations/domain";
 import { friendlyError } from "@/lib/api/errors";
 import { settlePriceUpdate } from "@/lib/products/priceUpdateOutcome";
@@ -64,6 +65,9 @@ function newRow(): VariantRow {
   };
 }
 
+/** Select value meaning "create a new category" (same idea as "__new__" for locations). */
+const NEW_CATEGORY = "__new__";
+
 export default function NewProductPage() {
   const router = useRouter();
   const shopId = useAuthStore(selectShopId);
@@ -77,6 +81,7 @@ export default function NewProductPage() {
   const categoriesRes = useCategories(shopId);
   const roomsRes = useRooms(shopId);
   const { mutateAsync: createRoom } = useCreateRoom(shopId);
+  const { mutateAsync: createCategory } = useCreateCategory(shopId);
   const categories = categoriesRes.data ?? [];
   const rooms = roomsRes.data ?? [];
   const activeExistingProducts = existingProducts.filter((p) => !p.is_archived);
@@ -133,6 +138,7 @@ export default function NewProductPage() {
   // ── Product-level fields ──
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
+  const [newCategoryName, setNewCategoryName] = useState("");
   const [roomId, setRoomId] = useState("");
   const [newRoomName, setNewRoomName] = useState("");
 
@@ -200,7 +206,18 @@ export default function NewProductPage() {
   }
 
   const effectiveRoomId = roomId || rooms[0]?.id || "";
-  const effectiveCategory = category || categories[0]?.name || "";
+  // "__new__" means the person is typing a category that does not exist yet (like a new location).
+  // Until it is created, the typed name stands in as the category; a name that already exists
+  // (ignoring case) resolves to the existing one so "tyres" never becomes a second "Tyres".
+  const isNewCategory = category === NEW_CATEGORY;
+  const {
+    typed: typedCategory,
+    existing: existingTypedCategory,
+    name: resolvedNewCategory,
+  } = resolveCategoryName(newCategoryName, categories);
+  const effectiveCategory = isNewCategory
+    ? resolvedNewCategory
+    : category || categories[0]?.name || "";
   const isPending = isCreatingProduct || isRestockingDuplicate;
   const typedQuantity = useVariants
     ? variants.filter((v) => v.size.trim()).reduce((n, v) => n + v.quantity, 0)
@@ -747,6 +764,25 @@ export default function NewProductPage() {
       }
     }
 
+    // A brand-new category is created first, exactly like a new location below. The name is
+    // already resolved to an existing category when it matches one ignoring case.
+    if (isNewCategory) {
+      if (!typedCategory) {
+        setError("Please enter a name for the new category.");
+        return;
+      }
+      if (!existingTypedCategory) {
+        try {
+          await createCategory({ name: typedCategory, color: "#6194f8" });
+        } catch (err) {
+          setError(friendlyError(err, "Failed to create the new category."));
+          return;
+        }
+      }
+      setCategory(effectiveCategory);
+      setNewCategoryName("");
+    }
+
     let targetRoomId = effectiveRoomId;
     if (roomId === "__new__") {
       const trimmedRoom = newRoomName.trim();
@@ -1245,7 +1281,20 @@ export default function NewProductPage() {
                       {c.name}
                     </option>
                   ))}
+                  <option value={NEW_CATEGORY}>+ Add new category…</option>
                 </select>
+                {isNewCategory && (
+                  <input
+                    className="input mt-2"
+                    type="text"
+                    placeholder="Enter new category name (e.g. Wipers)"
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    maxLength={100}
+                    autoFocus
+                    required
+                  />
+                )}
               </div>
 
               <div>
