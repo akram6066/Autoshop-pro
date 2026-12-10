@@ -24,8 +24,14 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches
-      .keys()
+    // Navigation preload: the network request starts while the worker boots,
+    // so launching the installed app is not delayed by service-worker startup.
+    (self.registration.navigationPreload
+      ? self.registration.navigationPreload.enable()
+      : Promise.resolve()
+    )
+      .catch(() => {})
+      .then(() => caches.keys())
       .then((keys) =>
         Promise.all(
           keys
@@ -52,7 +58,9 @@ self.addEventListener("fetch", (event) => {
   // activates; serve /offline only when the network is completely unreachable.
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request).catch(() => caches.match("/offline"))
+      (event.preloadResponse || Promise.resolve())
+        .then((preloaded) => preloaded || fetch(request))
+        .catch(() => caches.match("/offline"))
     );
     return;
   }

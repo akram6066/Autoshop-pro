@@ -178,14 +178,28 @@ export function ShopHeader({ role, shopId, onSignOut }: ShopHeaderProps) {
               </svg>
             )}
           </button>
-          <Link href="/dashboard" className="flex items-center gap-2">
+          <Link
+            href="/dashboard"
+            aria-label="Kazivida"
+            className="flex items-center gap-2 shrink-0"
+          >
+            {/* Phones: square icon mark only. The wide wordmark gets squeezed by the header tools. */}
+            <Image
+              src="/kazivida-favicon.svg"
+              alt="Kazivida"
+              width={32}
+              height={32}
+              priority
+              className="h-8 w-8 shrink-0 sm:hidden"
+            />
+            {/* sm and up: full wordmark, never allowed to shrink or distort */}
             <Image
               src="/logo-color.svg"
               alt="Kazivida"
               width={218}
               height={48}
               priority
-              className="h-6 w-auto dark:hidden block"
+              className="h-6 w-auto max-w-none shrink-0 hidden sm:block dark:sm:hidden"
             />
             <Image
               src="/logo-dark.svg"
@@ -193,7 +207,7 @@ export function ShopHeader({ role, shopId, onSignOut }: ShopHeaderProps) {
               width={218}
               height={48}
               priority
-              className="h-6 w-auto hidden dark:block"
+              className="h-6 w-auto max-w-none shrink-0 hidden dark:sm:block"
             />
           </Link>
         </div>
