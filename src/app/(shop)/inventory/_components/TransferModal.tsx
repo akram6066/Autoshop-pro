@@ -370,17 +370,18 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
 
   return (
     <>
-      <div
-        className="fixed inset-0 bg-black/60 z-40 backdrop-blur-sm"
-        onClick={onClose}
-      />
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 pointer-events-none">
+      <div className="fixed inset-0 bg-black/40 z-40" onClick={onClose} />
+      {/* Side panel: slides in from the right and leaves the page visible beside it. */}
+      <div className="fixed inset-y-0 right-0 z-50 flex w-full sm:max-w-[34rem] pointer-events-none">
         <div
-          className="w-full max-w-3xl flex flex-col pointer-events-auto rounded-2xl max-h-full"
+          role="dialog"
+          aria-label="Transfer stock"
+          className="h-full w-full flex flex-col pointer-events-auto animate-in slide-in-from-right duration-300"
           style={{
             background: "var(--color-popup-bg, #ffffff)",
-            border: "1px solid var(--color-border)",
-            boxShadow: "var(--color-popup-shadow, 0 8px 32px rgba(0,0,0,0.18))",
+            borderLeft: "1px solid var(--color-border)",
+            boxShadow:
+              "var(--color-popup-shadow, -8px 0 32px rgba(0,0,0,0.18))",
           }}
         >
           {/* Header */}
@@ -425,7 +426,7 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
               onSubmit={handleSubmit}
               className="space-y-8"
             >
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-10">
+              <div className="grid grid-cols-1 gap-8">
                 {/* FROM COLUMN */}
                 <div className="space-y-5">
                   <div className="flex items-center gap-2 pb-2 border-b border-[var(--color-border-subtle)]">
@@ -755,7 +756,7 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
           </div>
 
           {/* Footer Actions */}
-          <div className="px-6 py-5 border-t border-[var(--color-border-subtle)] bg-[var(--color-surface-1)] flex items-center justify-end gap-3 shrink-0 rounded-b-2xl">
+          <div className="px-6 py-5 border-t border-[var(--color-border-subtle)] bg-[var(--color-surface-1)] flex items-center justify-end gap-3 shrink-0">
             <button
               type="button"
               onClick={onClose}
