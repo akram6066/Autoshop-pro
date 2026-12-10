@@ -16,6 +16,7 @@ export function ShopForm() {
   const mounted = useMounted();
   const [shopName, setShopName] = useState(shop?.name ?? "");
   const [shopAddress, setShopAddress] = useState(shop?.address ?? "");
+  const [shopPhone, setShopPhone] = useState(shop?.phone ?? "");
   const [msg, setMsg] = useState("");
 
   async function handleSubmit(e: React.FormEvent) {
@@ -26,6 +27,7 @@ export function ShopForm() {
     const parsed = shopSchema.safeParse({
       name: shopName,
       address: shopAddress,
+      phone: shopPhone,
     });
     if (!parsed.success) {
       setMsg(parsed.error.issues[0].message);
@@ -33,20 +35,19 @@ export function ShopForm() {
     }
 
     startTransition(async () => {
-      const { data, error } = await supabase
-        .from("shops")
-        .update({
-          name: parsed.data.name,
-          address: parsed.data.address ?? null,
-        })
-        .eq("id", shopId)
-        .select()
-        .single();
+      // Clients cannot write `shops` directly; this owner-only function saves all three fields.
+      const { data, error } = await supabase.rpc("update_shop_details", {
+        p_shop_id: shopId,
+        p_name: parsed.data.name,
+        p_address: parsed.data.address ?? null,
+        p_phone: parsed.data.phone ?? null,
+      });
       if (error) {
         setMsg(friendlyError(error));
         return;
       }
-      setShop(data as Shop);
+      // Keep fields the function does not return (plan, purchasing switch...) from the cached shop.
+      setShop({ ...shop, ...(data as unknown as Shop) } as Shop);
       setMsg("Saved!");
       setTimeout(() => setMsg(""), 2000);
     });
@@ -73,6 +74,21 @@ export function ShopForm() {
             onChange={(e) => setShopAddress(e.target.value)}
             placeholder="Optional"
             maxLength={500}
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-medium mb-1.5">
+            Phone number
+          </label>
+          <input
+            className="input"
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            value={shopPhone}
+            onChange={(e) => setShopPhone(e.target.value)}
+            placeholder="Optional, e.g. +254 799 964 428"
+            maxLength={20}
           />
         </div>
       </div>

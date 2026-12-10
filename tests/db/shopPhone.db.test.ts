@@ -130,3 +130,69 @@ describe("validation", () => {
     ).rejects.toThrow(/shops_phone_format/);
   });
 });
+
+describe("update_shop_details (Settings > Shop)", () => {
+  const upd = (
+    who: string | null,
+    name: string,
+    address: string | null,
+    phoneArg: string | null,
+    role: "authenticated" | "anon" = "authenticated",
+  ) =>
+    runAs<{
+      r: { name: string; address: string | null; phone: string | null };
+    }>(
+      db,
+      role,
+      who,
+      "SELECT public.update_shop_details($1, $2, $3, $4) AS r",
+      [A, name, address, phoneArg],
+    );
+
+  it("the owner saves name, address and phone together and gets the row back", async () => {
+    const r = await upd(O, "  New Name ", " Mombasa Rd ", "0799964428");
+    expect(r.error).toBeUndefined();
+    expect(r.rows?.[0].r).toMatchObject({
+      name: "New Name",
+      address: "Mombasa Rd",
+      phone: "0799964428",
+    });
+    expect(await phone()).toBe("0799964428");
+  });
+
+  it("blank address and phone become null", async () => {
+    const r = await upd(O, "Shop", "  ", "");
+    expect(r.rows?.[0].r).toMatchObject({ address: null, phone: null });
+  });
+
+  it("staff, another shop's owner and anon are refused, and nothing changes", async () => {
+    await upd(O, "Keep", null, "0799964428");
+    expect((await upd(S, "Hack", null, null)).error).toMatch(/Only owners/);
+    expect((await upd(OB, "Hack", null, null)).error).toMatch(/Only owners/);
+    expect((await upd(null, "Hack", null, null, "anon")).error).toBeDefined();
+    await db.asAdmin();
+    const row = await db.query<{ name: string }>(
+      "SELECT name FROM public.shops WHERE id = $1",
+      [A],
+    );
+    expect(row[0].name).toBe("Keep");
+  });
+
+  it.each([
+    ["", "name"],
+    ["x".repeat(201), "name"],
+  ])("refuses a bad name (%#)", async (name) => {
+    expect((await upd(O, name, null, null)).error).toBeDefined();
+  });
+
+  it("refuses a bad phone and leaves the shop unchanged", async () => {
+    await upd(O, "Stable", null, "0799964428");
+    expect((await upd(O, "Changed", null, "abc")).error).toMatch(/valid phone/);
+    await db.asAdmin();
+    const row = await db.query<{ name: string }>(
+      "SELECT name FROM public.shops WHERE id = $1",
+      [A],
+    );
+    expect(row[0].name).toBe("Stable");
+  });
+});

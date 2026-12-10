@@ -1145,6 +1145,15 @@ export interface Database {
         Args: { p_shop_id: string };
         Returns: undefined;
       };
+      update_shop_details: {
+        Args: {
+          p_shop_id: string;
+          p_name: string;
+          p_address?: string | null;
+          p_phone?: string | null;
+        };
+        Returns: Database["public"]["Tables"]["shops"]["Row"];
+      };
       set_shop_phone: {
         Args: { p_shop_id: string; p_phone: string | null };
         Returns: string | null;
