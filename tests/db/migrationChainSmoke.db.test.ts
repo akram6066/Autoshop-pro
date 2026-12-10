@@ -112,6 +112,8 @@ const NOT_LOADABLE: Record<string, string> = {
     "needs suppliers and the purchasing functions (not modelled by the PGlite baseline); covered by supplierOpeningBalances.docker.test.ts",
   "20261207110000_shop_purchasing_switch.sql":
     "its fail-closed check reads the real shops grants, which the PGlite baseline does not reproduce; covered by purchasingSwitch.docker.test.ts",
+  "20261211100000_shop_phone.sql":
+    "its fail-closed check reads the real shops grants, which the PGlite baseline does not reproduce; covered on the FULL chain by shopPhone.db.test.ts",
   "20261208100000_supplier_product_summary.sql":
     "reads the purchasing tables and is_shop_owner (not modelled by the PGlite baseline); covered by supplierProductSummary.docker.test.ts",
   "20261207120000_record_received_purchase.sql":

@@ -17,6 +17,8 @@ import SetupCategoriesStep, {
 } from "./_components/SetupCategoriesStep";
 import SetupDoneStep from "./_components/SetupDoneStep";
 import { friendlyError } from "@/lib/api/errors";
+import { optPhone } from "@/lib/validations/domain";
+import { toast } from "sonner";
 
 type Step = "shop" | "rooms" | "categories" | "done";
 
@@ -97,6 +99,7 @@ function SetupContent() {
   // Step 1
   const [shopName, setShopName] = useState("");
   const [shopAddress, setShopAddress] = useState("");
+  const [shopPhone, setShopPhone] = useState("");
   const [shopError, setShopError] = useState("");
   const [createdShop, setCreatedShop] = useState<Shop | null>(null);
 
@@ -121,6 +124,13 @@ function SetupContent() {
       setShopError("Shop name is required");
       return;
     }
+    // Phone is optional; if given it must look like a phone number (the database checks it too).
+    const phoneParsed = optPhone.safeParse(shopPhone);
+    if (!phoneParsed.success) {
+      setShopError(phoneParsed.error.issues[0].message);
+      return;
+    }
+    const phone = phoneParsed.data;
     startTransition(async () => {
       const supabase = createClient();
       const {
@@ -189,6 +199,22 @@ function SetupContent() {
       if (!resolvedShop) {
         setShopError("Failed to create shop");
         return;
+      }
+
+      // Save the optional phone. The shop already exists at this point, so a failure here must
+      // not block setup (re-submitting would try to create the shop again): tell the user and go on.
+      if (phone) {
+        const { error: phoneError } = await supabase.rpc("set_shop_phone", {
+          p_shop_id: resolvedShop.id,
+          p_phone: phone,
+        });
+        if (phoneError) {
+          toast.error(
+            "Your shop was created, but the phone number could not be saved.",
+          );
+        } else {
+          resolvedShop = { ...resolvedShop, phone };
+        }
       }
       setCreatedShop(resolvedShop);
       // RPC auto-creates "Main Store" — pre-populate so user sees it
@@ -470,11 +496,13 @@ function SetupContent() {
             <SetupShopStep
               shopName={shopName}
               shopAddress={shopAddress}
+              shopPhone={shopPhone}
               error={shopError}
               isPending={isPending}
               mounted={mounted}
               onShopNameChange={setShopName}
               onShopAddressChange={setShopAddress}
+              onShopPhoneChange={setShopPhone}
               onSubmit={handleCreateShop}
             />
           )}

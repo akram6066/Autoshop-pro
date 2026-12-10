@@ -1,22 +1,26 @@
 interface Props {
   shopName: string;
   shopAddress: string;
+  shopPhone: string;
   error: string;
   isPending: boolean;
   mounted: boolean;
   onShopNameChange: (v: string) => void;
   onShopAddressChange: (v: string) => void;
+  onShopPhoneChange: (v: string) => void;
   onSubmit: (e: React.FormEvent) => void;
 }
 
 export default function SetupShopStep({
   shopName,
   shopAddress,
+  shopPhone,
   error,
   isPending,
   mounted,
   onShopNameChange,
   onShopAddressChange,
+  onShopPhoneChange,
   onSubmit,
 }: Props) {
   return (
@@ -56,6 +60,24 @@ export default function SetupShopStep({
             placeholder="e.g. Mombasa Road, Nairobi"
             value={shopAddress}
             onChange={(e) => onShopAddressChange(e.target.value)}
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-medium mb-1.5">
+            Phone number{" "}
+            <span style={{ color: "var(--color-ink-ghost)", fontWeight: 400 }}>
+              (optional)
+            </span>
+          </label>
+          <input
+            className="input text-base py-3"
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            placeholder="e.g. +254 799 964 428"
+            maxLength={20}
+            value={shopPhone}
+            onChange={(e) => onShopPhoneChange(e.target.value)}
           />
         </div>
       </div>

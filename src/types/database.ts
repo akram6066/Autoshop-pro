@@ -16,6 +16,7 @@ export interface Database {
           id: string;
           name: string;
           address: string | null;
+          phone: string | null;
           created_at: string;
           plan: string;
           billing_owner_id: string | null;
@@ -24,6 +25,7 @@ export interface Database {
           id?: string;
           name: string;
           address?: string | null;
+          phone?: string | null;
           created_at?: string;
           plan?: string;
           billing_owner_id?: string | null;
@@ -1142,6 +1144,10 @@ export interface Database {
       owner_delete_shop: {
         Args: { p_shop_id: string };
         Returns: undefined;
+      };
+      set_shop_phone: {
+        Args: { p_shop_id: string; p_phone: string | null };
+        Returns: string | null;
       };
       setup_owner_shop: {
         Args: {

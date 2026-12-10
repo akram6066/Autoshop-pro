@@ -25,6 +25,8 @@ export interface Shop {
   id: string;
   name: string;
   address: string | null;
+  /** Optional contact number, set at setup (older cached shops may not have it). */
+  phone?: string | null;
   created_at: string;
   plan: string;
   /**

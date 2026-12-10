@@ -49,9 +49,24 @@ export const productSchema = z.object({
   price: safeMoney,
 });
 
+/** Same rule as the database (shops_phone_format): optional leading +, optional opening bracket, then 6-19 digits/spaces/dashes/brackets. */
+export const PHONE_PATTERN = /^\+?\(?[0-9][0-9 ()-]{5,19}$/;
+
+/** Optional phone: blank becomes null; anything else must look like a phone number. */
+export const optPhone = z
+  .string()
+  .trim()
+  .transform((v) => v || null)
+  .refine((v) => v === null || PHONE_PATTERN.test(v), {
+    message: "Enter a valid phone number, for example +254 799 964 428",
+  })
+  .nullish()
+  .transform((v) => v ?? null);
+
 export const shopSchema = z.object({
   name: reqStr(200, "Shop name"),
   address: optStr(500, "Address"),
+  phone: optPhone,
 });
 
 export const profileSchema = z.object({
