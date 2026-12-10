@@ -95,8 +95,14 @@ const KNOWN_PATTERNS: Array<{
     status: 403,
   },
   {
-    pattern: /permission denied|not authorized|42501|unauthenticated/i,
-    message: "You need owner permissions to do this.",
+    pattern: /unauthenticated/i,
+    message: "Your session has expired. Please sign in again.",
+    status: 401,
+  },
+  {
+    pattern: /permission denied|not authorized|42501/i,
+    message:
+      "You do not have permission to do this. Ask the shop owner if you need access.",
     status: 403,
   },
   {
@@ -134,6 +140,24 @@ const KNOWN_PATTERNS: Array<{
 ];
 
 /**
+ * The database words some refusals precisely ("You do not have permission to transfer stock",
+ * "Only owners can archive products"). Those already say what is wrong, so show them instead of
+ * a blanket "owner permissions" message that is wrong for permissions an owner can grant. Only
+ * the "do not have permission" wording is rewritten (to add who can grant it); "Only owners can
+ * ..." messages are left exactly as the database words them.
+ * Returns null when the error is not one of these specific refusals.
+ */
+export function specificPermissionMessage(raw: string): string | null {
+  const noPermission = /you do not have permission to ([^.\n]{3,80})/i.exec(
+    raw,
+  );
+  if (noPermission) {
+    return `You do not have permission to ${noPermission[1].trim()}. Ask the shop owner to allow it.`;
+  }
+  return null;
+}
+
+/**
  * Client-safe: translate a raw Supabase/Postgres error into a plain-English
  * message the user can act on. Never leaks constraint names or SQL fragments.
  */
@@ -155,6 +179,9 @@ export function friendlyError(
       return "An account with this email already exists.";
     return "This already exists. Please use a different name or SKU.";
   }
+
+  const specific = specificPermissionMessage(raw);
+  if (specific) return specific;
 
   // Walk the rest of the known patterns
   for (const { pattern, message } of KNOWN_PATTERNS) {
@@ -210,6 +237,9 @@ export function sanitizeError(
 
   const raw = extractMessage(err);
   if (!raw) return { message: fallback, status: 500 };
+
+  const specific = specificPermissionMessage(raw);
+  if (specific) return { message: specific, status: 403 };
 
   for (const { pattern, message, status } of KNOWN_PATTERNS) {
     if (pattern.test(raw)) return { message, status };

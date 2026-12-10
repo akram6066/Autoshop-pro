@@ -130,7 +130,9 @@ describe("SaleDetailModal void_sale error handling", () => {
     });
 
     expect(
-      await screen.findByText("You need owner permissions to do this."),
+      await screen.findByText(
+        "You do not have permission to do this. Ask the shop owner if you need access.",
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText(FRIENDLY_MISMATCH)).not.toBeInTheDocument();
   });
