@@ -111,8 +111,11 @@ const nextConfig: NextConfig = {
   // Identifies each deployment. With it, an app that is open on an older version does a full page
   // load (instead of a client-side navigation) on the user's next tap, so users get new releases
   // without reinstalling or noticing. Undefined locally, so dev is unaffected.
+  // Vercel rejects ids longer than 32 characters, hence the shortened commit hash. Keep in step
+  // with src/app/api/version/route.ts.
   deploymentId:
-    process.env.NEXT_DEPLOYMENT_ID ?? process.env.VERCEL_GIT_COMMIT_SHA,
+    process.env.NEXT_DEPLOYMENT_ID ??
+    process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 12),
 
   poweredByHeader: false,
 
