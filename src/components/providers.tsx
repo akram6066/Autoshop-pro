@@ -6,6 +6,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { flushOtherOwnQueues, flushQueue } from "@/lib/sync/queue";
 import { useAuthStore } from "@/stores/authStore";
 import { createClient } from "@/lib/supabase/client";
+import { useAutoUpdate } from "@/hooks/useAutoUpdate";
 import {
   adoptPendingQueryClient,
   getCurrentQueryClient,
@@ -36,6 +37,8 @@ function requestSync() {
 }
 
 export function Providers({ children }: { children: ReactNode }) {
+  useAutoUpdate();
+
   // One React Query client per authenticated identity (lib/query/client.ts): it is replaced on
   // sign-out and when a different user signs in, so no cache entry of one account is readable by
   // the next. Components get the current one from context.

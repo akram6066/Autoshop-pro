@@ -108,6 +108,12 @@ const nextConfig: NextConfig = {
 
   reactStrictMode: true,
 
+  // Identifies each deployment. With it, an app that is open on an older version does a full page
+  // load (instead of a client-side navigation) on the user's next tap, so users get new releases
+  // without reinstalling or noticing. Undefined locally, so dev is unaffected.
+  deploymentId:
+    process.env.NEXT_DEPLOYMENT_ID ?? process.env.VERCEL_GIT_COMMIT_SHA,
+
   poweredByHeader: false,
 
   productionBrowserSourceMaps: false,
