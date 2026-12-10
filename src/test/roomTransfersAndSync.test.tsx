@@ -1312,3 +1312,113 @@ describe("Inventory Per-Location Cards/Rows & Same-Shop Transfer Preview", () =>
     });
   });
 });
+
+describe("Transfer dialog: sending stock to the owner's other shop", () => {
+  const SHOP_B = "bbbb9999-9999-4999-8999-999999999999";
+  const ROOM_X = "33333333-3333-4333-8333-333333333333";
+
+  it("an owner of both shops can pick the other shop and the Confirm Transfer button is enabled", async () => {
+    activeMemDb = createMemDb();
+    __setDbForTests(activeMemDb as never);
+    vi.clearAllMocks();
+    localStorage.clear();
+    useAuthStore.setState({
+      user: { id: USER_ID },
+      shopId: SHOP_ID,
+      role: "owner",
+      shops: [
+        {
+          id: SHOP_ID,
+          name: "Main Shop",
+          address: null,
+          created_at: "2026-01-01T00:00:00Z",
+          role: "owner",
+        },
+        {
+          id: SHOP_B,
+          name: "Branch Shop",
+          address: null,
+          created_at: "2026-01-01T00:00:00Z",
+          role: "owner",
+        },
+      ],
+    } as never);
+    mockRpc.mockImplementation(async (fnName: string) => {
+      if (fnName === "preview_stock_transfer") {
+        return {
+          data: {
+            available: 100,
+            dest_available: 0,
+            same_shop: false,
+            same_location: false,
+            dest_product_exists: false,
+            dest_variant_exists: false,
+            dest_structure_conflict: false,
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: null };
+    });
+    const srcProduct = makeProduct({
+      id: PROD_ID,
+      name: "Toyota Oil Filter",
+      sku: "FLT-1",
+      room_id: ROOM_A,
+      quantity: 100,
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    qc.setQueryData(["products", SHOP_ID], [srcProduct]);
+    qc.setQueryData(["rooms", SHOP_ID], ROOMS);
+    qc.setQueryData(
+      ["rooms", SHOP_B],
+      [
+        {
+          id: ROOM_X,
+          shop_id: SHOP_B,
+          name: "Branch Floor",
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    );
+    qc.setQueryData(["variants", "shop", SHOP_ID], []);
+    qc.setQueryData(
+      ["inventory-levels", SHOP_ID],
+      [
+        {
+          product_id: PROD_ID,
+          variant_id: null,
+          room_id: ROOM_A,
+          quantity: 100,
+        },
+      ],
+    );
+
+    render(
+      <QueryClientProvider client={qc}>
+        <TransferModal
+          product={{
+            id: PROD_ID,
+            name: srcProduct.name,
+            sku: srcProduct.sku,
+            room_id: ROOM_A,
+          }}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByText("Main Shop (This Shop)"));
+    fireEvent.click(await screen.findByText("Branch Shop"));
+    fireEvent.change(screen.getByRole("spinbutton"), {
+      target: { value: "5" },
+    });
+
+    const confirm = await screen.findByRole("button", {
+      name: /confirm transfer/i,
+    });
+    await waitFor(() => expect(confirm).not.toBeDisabled());
+  });
+});
