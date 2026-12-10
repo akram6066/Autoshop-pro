@@ -85,7 +85,7 @@ const KNOWN_PATTERNS: Array<{
   },
   {
     pattern: /not authorized for destination shop/i,
-    message: "Stock can only be moved between locations of the same shop.",
+    message: "You can only move stock to another shop if you own both shops.",
     status: 403,
   },
   {
