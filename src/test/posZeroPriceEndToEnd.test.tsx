@@ -137,7 +137,7 @@ function renderPage() {
 async function add(name: string) {
   fireEvent.click(screen.getByText(`add ${name}`));
   await waitFor(() =>
-    expect(screen.getAllByText(/each/).length).toBeGreaterThan(0),
+    expect(screen.getAllByTitle("Override price").length).toBeGreaterThan(0),
   );
 }
 
@@ -189,7 +189,7 @@ describe("KES 0 product sold end to end by staff", () => {
 
     // A second unit of the unpriced tyre must NOT reset its manual price.
     fireEvent.click(screen.getByText("add Unpriced Tyre"));
-    await waitFor(() => expect(screen.getAllByText(/each/).length).toBe(2));
+    await waitFor(() => expect(screen.getAllByText(/each/).length).toBe(1));
 
     // 3. Checkout succeeds with no zero-price prompt.
     charge();

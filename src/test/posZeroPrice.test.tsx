@@ -224,7 +224,7 @@ describe("POS checkout never charges KES 0 silently", () => {
     });
     fireEvent.click(screen.getByText(name));
     await waitFor(() =>
-      expect(screen.getAllByText(/each/).length).toBeGreaterThan(0),
+      expect(screen.getAllByTitle("Override price").length).toBeGreaterThan(0),
     );
   }
 

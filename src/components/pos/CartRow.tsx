@@ -111,60 +111,8 @@ export function CartRow({
           </button>
         </div>
 
-        {/* Line 2: unit price (editable), quantity stepper, line total */}
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={openEdit}
-              title="Override price"
-              style={{
-                background: "none",
-                border: "none",
-                padding: 0,
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                gap: 4,
-              }}
-            >
-              <span
-                className="whitespace-nowrap text-xs"
-                style={{ color: "var(--color-ink-tertiary)" }}
-              >
-                {formatCurrency(item.unit_price)} each
-              </span>
-              <svg
-                width="9"
-                height="9"
-                fill="none"
-                viewBox="0 0 24 24"
-                style={{ color: "var(--color-ink-ghost)", flexShrink: 0 }}
-              >
-                <path
-                  d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-            {isUnpriced(item.unit_price) && <UnpricedBadge />}
-            {isOverridden && (
-              <span
-                className="rounded px-1 py-px text-xs"
-                style={{
-                  background: "var(--color-warning-light)",
-                  color: "var(--color-warning)",
-                  fontWeight: 500,
-                }}
-              >
-                edited
-              </span>
-            )}
-          </div>
-
+        {/* Line 2: quantity stepper (left) and the line total (right), shown once */}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <div className="flex flex-shrink-0 items-center gap-1">
             <button
               type="button"
@@ -180,7 +128,7 @@ export function CartRow({
               −
             </button>
             <span
-              className="w-7 select-none text-center text-sm font-bold"
+              className="w-8 select-none text-center text-sm font-bold"
               style={{ color: "var(--color-ink-primary)" }}
             >
               {item.quantity}
@@ -199,13 +147,63 @@ export function CartRow({
             >
               +
             </button>
-            <span
-              className="ml-1 min-w-[4.5rem] text-right text-sm font-semibold"
-              style={{ color: "var(--color-ink-primary)" }}
-            >
-              {formatCurrency(item.quantity * item.unit_price)}
-            </span>
           </div>
+
+          <span
+            className="ml-auto whitespace-nowrap text-right text-sm font-semibold"
+            style={{ color: "var(--color-ink-primary)" }}
+          >
+            {formatCurrency(item.quantity * item.unit_price)}
+          </span>
+        </div>
+
+        {/* Line 3: a visible Edit price button; the unit price is only repeated when it differs from the total */}
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          <button
+            type="button"
+            onClick={openEdit}
+            title="Override price"
+            aria-label={`Edit price of ${item.product.name}`}
+            aria-expanded={editing}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors hover:bg-[var(--color-surface-3)]"
+            style={{
+              background: "var(--color-surface-2)",
+              color: "var(--color-brand-600)",
+              border: "1px solid var(--color-border)",
+            }}
+          >
+            <svg width="12" height="12" fill="none" viewBox="0 0 24 24">
+              <path
+                d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            Edit price
+          </button>
+          {item.quantity > 1 && (
+            <span
+              className="whitespace-nowrap text-xs"
+              style={{ color: "var(--color-ink-tertiary)" }}
+            >
+              {formatCurrency(item.unit_price)} each
+            </span>
+          )}
+          {isUnpriced(item.unit_price) && <UnpricedBadge />}
+          {isOverridden && (
+            <span
+              className="rounded px-1.5 py-0.5 text-xs"
+              style={{
+                background: "var(--color-warning-light)",
+                color: "var(--color-warning)",
+                fontWeight: 500,
+              }}
+            >
+              edited
+            </span>
+          )}
         </div>
       </div>
 
