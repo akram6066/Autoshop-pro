@@ -4,6 +4,23 @@ import { networkInterfaces } from "os";
 
 const isDev = process.env.NODE_ENV !== "production";
 
+// Same env vars and defaults as src/lib/site.ts (this file cannot import it). Keep in step.
+const cleanHost = (value: string | undefined, fallback: string) =>
+  (value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "") || fallback;
+const rootDomain = cleanHost(
+  process.env.NEXT_PUBLIC_ROOT_DOMAIN,
+  "kazivida.com",
+);
+const appSubdomain = cleanHost(process.env.NEXT_PUBLIC_APP_SUBDOMAIN, "app");
+const adminSubdomain = cleanHost(
+  process.env.NEXT_PUBLIC_ADMIN_SUBDOMAIN,
+  "superadmin",
+);
+
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 
 if (!supabaseUrl) {
@@ -123,12 +140,12 @@ const nextConfig: NextConfig = {
         headers: securityHeaders,
       },
       // The app and admin hosts are not for search engines (only the marketing host is indexed).
-      ...["app", "superadmin"].map((sub) => ({
+      ...[appSubdomain, adminSubdomain].map((sub) => ({
         source: "/(.*)",
         has: [
           {
             type: "host" as const,
-            value: `${sub}.${process.env.NEXT_PUBLIC_ROOT_DOMAIN ?? "kazivida.com"}`,
+            value: `${sub}.${rootDomain}`,
           },
         ],
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],

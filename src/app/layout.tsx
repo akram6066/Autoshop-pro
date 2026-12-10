@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { Providers } from "@/components/providers";
+import { SITE_URL } from "@/lib/site";
 
 // ─── Fonts ────────────────────────────────────────────────────────────────────
 
@@ -30,7 +31,7 @@ const jetbrainsMono = JetBrains_Mono({
 // ─── Metadata ─────────────────────────────────────────────────────────────────
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://kazivida.com"),
+  metadataBase: new URL(SITE_URL),
   title: {
     default:
       "Kazivida ERP — Inventory, Point of Sale & Multi-Branch Management",

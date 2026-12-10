@@ -1,5 +1,5 @@
 /**
- * Host-based routing for the three public hostnames:
+ * Host-based routing for the three public hostnames (defaults shown; configurable in ./site):
  *
  *   kazivida.com              marketing site (landing, privacy, terms, contact)
  *   app.kazivida.com          the shop app (login, signup, dashboard, POS ...)
@@ -13,13 +13,10 @@
  * on app.kazivida.com is deliberately NOT shared with superadmin.kazivida.com.
  */
 
-export const ROOT_DOMAIN = (
-  process.env.NEXT_PUBLIC_ROOT_DOMAIN ?? "kazivida.com"
-).toLowerCase();
+import { ROOT_DOMAIN, MARKETING_HOST, APP_HOST, SUPERADMIN_HOST } from "./site";
 
-export const MARKETING_HOST = ROOT_DOMAIN;
-export const APP_HOST = `app.${ROOT_DOMAIN}`;
-export const SUPERADMIN_HOST = `superadmin.${ROOT_DOMAIN}`;
+// Re-exported so existing imports keep working. The names live in ./site (env-driven).
+export { ROOT_DOMAIN, MARKETING_HOST, APP_HOST, SUPERADMIN_HOST };
 
 export type HostKind = "marketing" | "app" | "superadmin" | "other";
 

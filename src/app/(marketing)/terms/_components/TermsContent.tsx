@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ROOT_DOMAIN } from "@/lib/site";
 import { PolicySection, P, Ul } from "../../_components/PolicySection";
 import { PolicyFooter } from "../../_components/PolicyFooter";
 
@@ -225,7 +226,7 @@ export function TermsContent({ effectiveDate }: { effectiveDate: string }) {
           <li>
             Contact form:{" "}
             <Link href="/contact" style={{ color: "var(--color-brand-600)" }}>
-              kazivida.com/contact
+              {ROOT_DOMAIN}/contact
             </Link>
           </li>
         </Ul>

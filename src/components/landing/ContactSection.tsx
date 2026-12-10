@@ -11,6 +11,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import Container from "./Container";
+import { SUPPORT_EMAIL } from "@/lib/site";
 
 const CONTACT_METHODS = [
   {
@@ -22,8 +23,8 @@ const CONTACT_METHODS = [
   {
     icon: Mail,
     title: "Email",
-    detail: "support@kazivida.com",
-    href: "mailto:support@kazivida.com",
+    detail: SUPPORT_EMAIL,
+    href: `mailto:${SUPPORT_EMAIL}`,
   },
   {
     icon: PhoneCall,

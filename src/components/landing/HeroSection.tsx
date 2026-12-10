@@ -3,6 +3,7 @@ import { CheckCircle2, MessageCircle, Store } from "lucide-react";
 import Container from "./Container";
 import { Badge, BrowserFrame, ButtonLink } from "./ui";
 import { WHATSAPP_URL } from "./contact";
+import { APP_HOST } from "@/lib/site";
 
 interface HeroSectionProps {
   /** Cheapest paid monthly price in KES, from the live plans. */
@@ -84,10 +85,7 @@ export default function HeroSection({ startingPrice }: HeroSectionProps) {
 
           {/* Product: real POS screens. Desktop frame from sm up; the app's own phone layout on small screens. */}
           <div className="lg:col-span-7">
-            <BrowserFrame
-              url="app.kazivida.com/pos"
-              className="hidden sm:block"
-            >
+            <BrowserFrame url={`${APP_HOST}/pos`} className="hidden sm:block">
               <Image
                 src={DESKTOP.src}
                 alt="Kazivida point of sale: a product grid with category, SKU, price and stock, and a cart with two items, M-Pesa selected and a Charge button"

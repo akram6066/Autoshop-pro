@@ -6,6 +6,7 @@ import {
   BarChart3,
 } from "lucide-react";
 import type { IconType } from "./ui";
+import { APP_HOST } from "@/lib/site";
 
 export interface ShowcaseScreen {
   id: "dashboard" | "pos" | "inventory" | "sales" | "reports";
@@ -38,7 +39,7 @@ export const SCREENS: readonly ShowcaseScreen[] = [
     ],
     src: "/marketing/pos-cart-retail.jpg",
     alt: "Kazivida point of sale with product cards, a cart, and M-Pesa selected as the payment method",
-    url: "app.kazivida.com/pos",
+    url: `${APP_HOST}/pos`,
     icon: ShoppingCart,
     video: {
       src: "/marketing/pos-sale-retail.webm",
@@ -61,7 +62,7 @@ export const SCREENS: readonly ShowcaseScreen[] = [
     ],
     src: "/marketing/inventory-retail.jpg",
     alt: "Kazivida inventory table listing products with SKU, size, category, price, quantity and stock status",
-    url: "app.kazivida.com/inventory",
+    url: `${APP_HOST}/inventory`,
     icon: Package,
   },
   {
@@ -77,7 +78,7 @@ export const SCREENS: readonly ShowcaseScreen[] = [
     ],
     src: "/marketing/sales-retail.jpg",
     alt: "Kazivida sales history listing sales with date, staff member, payment method and amount",
-    url: "app.kazivida.com/sales",
+    url: `${APP_HOST}/sales`,
     icon: ReceiptText,
   },
   {
@@ -93,7 +94,7 @@ export const SCREENS: readonly ShowcaseScreen[] = [
     ],
     src: "/marketing/dashboard-retail.jpg",
     alt: "Kazivida dashboard showing today's revenue, completed sales, low-stock count and a low-stock alerts table for a sample shop",
-    url: "app.kazivida.com/dashboard",
+    url: `${APP_HOST}/dashboard`,
     icon: LayoutDashboard,
   },
   {
@@ -109,7 +110,7 @@ export const SCREENS: readonly ShowcaseScreen[] = [
     ],
     src: "/marketing/reports-retail.jpg",
     alt: "Kazivida reports page with total revenue, total orders, average order value and a daily revenue chart",
-    url: "app.kazivida.com/reports",
+    url: `${APP_HOST}/reports`,
     icon: BarChart3,
   },
 ];

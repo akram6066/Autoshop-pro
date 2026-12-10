@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import dynamic from "next/dynamic";
+import { SITE_URL } from "@/lib/site";
 import LandingNav from "@/components/landing/LandingNav";
 import HeroSection from "@/components/landing/HeroSection";
 import OutcomesSection from "@/components/landing/OutcomesSection";
@@ -45,7 +46,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     type: "website",
-    url: "https://kazivida.com",
+    url: SITE_URL,
     siteName: "Kazivida ERP",
     title: "Kazivida ERP — Know your stock. Close every sale.",
     description:
@@ -92,13 +93,13 @@ export default async function LandingPage() {
     name: "Kazivida ERP",
     applicationCategory: "BusinessApplication",
     operatingSystem: "Web",
-    url: "https://kazivida.com",
+    url: SITE_URL,
     description:
       "Offline-first business management platform for inventory, point of sale, purchases, suppliers, and multi-branch operations.",
     publisher: {
       "@type": "Organization",
       name: "Kazivida",
-      url: "https://kazivida.com",
+      url: SITE_URL,
     },
   };
 
