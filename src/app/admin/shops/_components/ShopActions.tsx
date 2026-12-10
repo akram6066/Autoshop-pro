@@ -17,26 +17,46 @@ export function ShopActions({ shopId, shopName, shopAddress }: Props) {
   const [modal, setModal] = useState<Modal>(null);
   const [name, setName] = useState(shopName);
   const [address, setAddress] = useState(shopAddress);
+  const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   function openEdit() {
     setName(shopName);
     setAddress(shopAddress);
+    setError(null);
     setModal("edit");
   }
 
   function handleSave() {
     if (!name.trim()) return;
+    setError(null);
     startTransition(async () => {
-      await updateShop(shopId, name, address);
-      setModal(null);
+      try {
+        const res = await updateShop(shopId, name, address);
+        if (res.ok) {
+          setModal(null);
+        } else {
+          setError(res.message);
+        }
+      } catch {
+        setError("Request failed. Reload the page and try again.");
+      }
     });
   }
 
   function handleDelete() {
+    setError(null);
     startTransition(async () => {
-      await deleteShop(shopId);
-      setModal(null);
+      try {
+        const res = await deleteShop(shopId);
+        if (res.ok) {
+          setModal(null);
+        } else {
+          setError(res.message);
+        }
+      } catch {
+        setError("Request failed. Reload the page and try again.");
+      }
     });
   }
 
@@ -92,10 +112,15 @@ export function ShopActions({ shopId, shopName, shopAddress }: Props) {
           name={name}
           address={address}
           pending={pending}
+          error={error}
           onNameChange={setName}
           onAddressChange={setAddress}
           onSave={handleSave}
-          onClose={() => setModal(null)}
+          onClose={() => {
+            if (pending) return;
+            setError(null);
+            setModal(null);
+          }}
         />
       )}
 
@@ -103,8 +128,13 @@ export function ShopActions({ shopId, shopName, shopAddress }: Props) {
         <DeleteShopModal
           shopName={shopName}
           pending={pending}
+          error={error}
           onDelete={handleDelete}
-          onClose={() => setModal(null)}
+          onClose={() => {
+            if (pending) return;
+            setError(null);
+            setModal(null);
+          }}
         />
       )}
     </>

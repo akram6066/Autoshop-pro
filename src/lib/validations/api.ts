@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { pgUuid } from "./uuid";
 
 export const staffInviteSchema = z.object({
-  shop_id: z.string().uuid("Invalid shop ID format"),
+  shop_id: pgUuid("Invalid shop ID format"),
   email: z
     .string()
     .trim()
@@ -24,11 +25,19 @@ export const accountDeleteSchema = z.object({
 });
 
 export const syncPayloadSchema = z.object({
-  shop_id: z.string().uuid(),
+  shop_id: pgUuid(),
   commands: z
     .array(
       z.object({
-        id: z.string().uuid(),
+        id: pgUuid(),
+        // Supabase user that created the queue entry. /api/sync refuses to
+        // execute a command unless it equals the authenticated caller.
+        owner_user_id: pgUuid().nullish(),
+        // Present only when an OWNER re-submits a quarantined legacy operation
+        // (owner-reviewed recovery). The server honours it only for a
+        // server-verified owner of the shop, for the four recoverable
+        // commands; legacy_actor_id is an unverified hint, audit only.
+        recovery: z.object({ legacy_actor_id: pgUuid().nullish() }).optional(),
         command: z.string().max(50),
         payload: z.record(z.string(), z.unknown()).refine(
           (val) => {
@@ -51,22 +60,13 @@ export const syncPayloadSchema = z.object({
     .max(50, "Batch too large (max 50 commands)"),
 });
 
-export const deleteStaffSchema = z.object({
-  shop_id: z.string().uuid("Invalid shop ID"),
-  user_id: z.string().uuid("Invalid user ID"),
-});
-
-export const resetStaffPasswordSchema = z.object({
-  shop_id: z.string().uuid("Invalid shop ID"),
-  user_id: z.string().uuid("Invalid user ID"),
-  new_password: z
-    .string()
-    .min(8, "Password must be at least 8 characters")
-    .max(128, "Password is too long"),
+/** Owner removes one member from their own shop (membership only). */
+export const removeShopMemberSchema = z.object({
+  shop_id: pgUuid("Invalid shop ID"),
+  user_id: pgUuid("Invalid user ID"),
 });
 
 export type StaffInviteInput = z.infer<typeof staffInviteSchema>;
 export type AccountDeleteInput = z.infer<typeof accountDeleteSchema>;
 export type SyncPayloadInput = z.infer<typeof syncPayloadSchema>;
-export type DeleteStaffInput = z.infer<typeof deleteStaffSchema>;
-export type ResetStaffPasswordInput = z.infer<typeof resetStaffPasswordSchema>;
+export type RemoveShopMemberInput = z.infer<typeof removeShopMemberSchema>;

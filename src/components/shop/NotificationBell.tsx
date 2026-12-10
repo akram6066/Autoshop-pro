@@ -102,7 +102,7 @@ export function NotificationBell({ shopId }: NotificationBellProps) {
           {/* Panel */}
           <div
             className="
-            fixed inset-x-4 top-20 z-50
+            fixed inset-x-4 top-[calc(var(--header-h)+0.25rem)] z-50
             sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mt-2 sm:w-[420px]
             rounded-2xl
             animate-fade-in-up origin-top-right

@@ -17,7 +17,11 @@ import { useAuthStore } from "@/stores/authStore";
 import EyeButton from "./EyeButton";
 import ErrorBox from "./ErrorBox";
 import FieldError from "./FieldError";
-import { isNetworkError, friendlyAuthError } from "./authUtils";
+import {
+  isNetworkError,
+  friendlyAuthError,
+  authFailureReason,
+} from "./authUtils";
 import ForgotPasswordPanel from "./ForgotPasswordPanel";
 import ConfirmEmailPanel from "./ConfirmEmailPanel";
 
@@ -54,7 +58,7 @@ export default function LoginForm() {
   const setAll = useAuthStore((s) => s.setAll);
 
   // Login state
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(searchParams.get("email") ?? "");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
@@ -126,7 +130,8 @@ export default function LoginForm() {
         // Log all other failed auth attempts
         logger.security(supabase, {
           event_type: "AUTH_FAILURE",
-          payload: { email: parsed.data.email, error: msg },
+          // A reason CODE only: never the typed e-mail or the raw auth error text.
+          payload: { reason: authFailureReason(authError, msg) },
           severity: "warning",
         });
         setErrorVariant(isNetworkError(authError) ? "warning" : "error");
@@ -166,21 +171,19 @@ export default function LoginForm() {
         <div className="lg:hidden text-center mb-8">
           <Image
             src="/logo.svg"
-            alt="AutoShop Pro"
-            width={260}
-            height={60}
+            alt="Kazivida"
+            width={218}
+            height={48}
             className="h-9 w-auto mx-auto dark:hidden"
-            style={{ width: "auto", height: "auto" }}
             priority
             loading="eager"
           />
           <Image
             src="/logo-dark.svg"
-            alt="AutoShop Pro"
-            width={260}
-            height={60}
+            alt="Kazivida"
+            width={218}
+            height={48}
             className="h-9 w-auto mx-auto hidden dark:block"
-            style={{ width: "auto", height: "auto" }}
             priority
             loading="eager"
           />
@@ -228,10 +231,14 @@ export default function LoginForm() {
               >
                 {/* Email */}
                 <div>
-                  <label className="block text-sm font-semibold text-[var(--color-ink-secondary)] mb-2">
+                  <label
+                    htmlFor="login-email"
+                    className="block text-sm font-semibold text-[var(--color-ink-secondary)] mb-2"
+                  >
                     Email address
                   </label>
                   <input
+                    id="login-email"
                     className="w-full bg-[var(--color-surface-2)] border border-[var(--color-border-input)] rounded-xl px-4 py-3 text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-ghost)] focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-all"
                     type="email"
                     autoComplete="email"
@@ -263,7 +270,10 @@ export default function LoginForm() {
                 {/* Password */}
                 <div>
                   <div className="flex justify-between items-center mb-2">
-                    <label className="text-sm font-semibold text-[var(--color-ink-secondary)]">
+                    <label
+                      htmlFor="login-password"
+                      className="text-sm font-semibold text-[var(--color-ink-secondary)]"
+                    >
                       Password
                     </label>
                     <button
@@ -276,6 +286,7 @@ export default function LoginForm() {
                   </div>
                   <div className="relative">
                     <input
+                      id="login-password"
                       className="w-full bg-[var(--color-surface-2)] border border-[var(--color-border-input)] rounded-xl px-4 py-3 text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-ghost)] focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-all pr-12"
                       type={showPassword ? "text" : "password"}
                       autoComplete="current-password"
@@ -317,7 +328,7 @@ export default function LoginForm() {
                 {/* Submit */}
                 <button
                   type="submit"
-                  className="w-full flex items-center justify-center gap-2 px-6 py-3.5 bg-brand-600 hover:bg-brand-500 text-white font-bold rounded-xl transition-colors shadow-[0_0_20px_rgba(99,102,241,0.3)] mt-2"
+                  className="w-full flex items-center justify-center gap-2 px-6 py-3.5 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl transition-colors shadow-[0_0_20px_rgba(59,110,245,0.3)] mt-2"
                   disabled={isLoading}
                 >
                   {isLoading ? (

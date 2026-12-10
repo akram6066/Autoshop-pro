@@ -6,8 +6,21 @@ import type { Product, ProductVariant, CartItem } from "@/types/app";
 
 const STORAGE_KEY = "autoshop_pos_cart";
 
-function makeKey(productId: string, variantId?: string) {
-  return variantId ? `${productId}:${variantId}` : productId;
+export interface AddCartRoomOptions {
+  roomId?: string | null;
+  roomName?: string | null;
+  maxQuantity?: number;
+}
+
+function makeKey(
+  productId: string,
+  variantId?: string,
+  roomId?: string | null,
+) {
+  let key = productId;
+  if (variantId) key += `:${variantId}`;
+  if (roomId) key += `@${roomId}`;
+  return key;
 }
 
 function loadFromStorage(): CartItem[] {
@@ -55,44 +68,65 @@ export function useCart() {
     }
   }, [items, isMounted]);
 
-  const add = useCallback((product: Product, variant?: ProductVariant) => {
-    const cartKey = makeKey(product.id, variant?.id);
-    const maxQty = variant ? variant.quantity : product.quantity;
-    const price = variant ? variant.price : product.price;
+  const add = useCallback(
+    (
+      product: Product,
+      variant?: ProductVariant,
+      roomOpts?: AddCartRoomOptions,
+    ) => {
+      const resolvedRoomId =
+        roomOpts?.roomId !== undefined
+          ? roomOpts.roomId
+          : (product.room_id ?? null);
+      const resolvedRoomName = roomOpts?.roomName ?? null;
+      const cartKey = makeKey(product.id, variant?.id, resolvedRoomId);
+      const maxQty = Math.max(
+        0,
+        roomOpts?.maxQuantity ??
+          (variant ? variant.quantity : product.quantity),
+      );
+      const price = variant ? variant.price : product.price;
 
-    setItems((prev) => {
-      const existing = prev.find((i) => i.cartKey === cartKey);
-      if (existing) {
-        // Refresh the snapshotted metadata in case the product was restocked
-        // or its price changed since it was originally added to the cart.
-        const updatedMaxQty = Math.max(existing.maxQuantity, maxQty);
-        if (existing.quantity >= updatedMaxQty) return prev;
-        return prev.map((i) =>
-          i.cartKey === cartKey
-            ? {
-                ...i,
-                quantity: i.quantity + 1,
-                maxQuantity: updatedMaxQty,
-                unit_price: price,
-              }
-            : i,
-        );
-      }
-      if (maxQty === 0) return prev;
-      return [
-        ...prev,
-        {
-          cartKey,
-          product,
-          variantId: variant?.id,
-          variantSize: variant?.size,
-          maxQuantity: maxQty,
-          quantity: 1,
-          unit_price: price,
-        },
-      ];
-    });
-  }, []);
+      setItems((prev) => {
+        const existing = prev.find((i) => i.cartKey === cartKey);
+        if (existing) {
+          const updatedMaxQty = maxQty;
+          if (existing.quantity >= updatedMaxQty) return prev;
+          return prev.map((i) =>
+            i.cartKey === cartKey
+              ? {
+                  ...i,
+                  quantity: i.quantity + 1,
+                  maxQuantity: updatedMaxQty,
+                  // A manual sale price (with its reason) is the cashier's
+                  // decision: adding another unit must not reset it. A line
+                  // that was never overridden follows the current catalog price.
+                  unit_price: i.overrideReason ? i.unit_price : price,
+                  roomId: resolvedRoomId,
+                  roomName: resolvedRoomName ?? i.roomName ?? null,
+                }
+              : i,
+          );
+        }
+        if (maxQty <= 0) return prev;
+        return [
+          ...prev,
+          {
+            cartKey,
+            product,
+            variantId: variant?.id,
+            variantSize: variant?.size,
+            roomId: resolvedRoomId,
+            roomName: resolvedRoomName,
+            maxQuantity: maxQty,
+            quantity: 1,
+            unit_price: price,
+          },
+        ];
+      });
+    },
+    [],
+  );
 
   const remove = useCallback((cartKey: string) => {
     setItems((prev) => prev.filter((i) => i.cartKey !== cartKey));

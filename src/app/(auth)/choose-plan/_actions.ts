@@ -3,11 +3,16 @@
 import { adminDb } from "@/lib/admin/db";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { normalizePhone } from "@/lib/mpesa";
+import {
+  decidePlanChange,
+  type CurrentSubscription,
+} from "@/lib/subscription/planChange";
+import { recordSubscriptionEvent } from "@/lib/subscription/events";
+import { SELF_SERVICE_PLANS } from "@/lib/plans";
 import { redirect } from "next/navigation";
 
-// Plans a user can self-select on the choose-plan page.
-// 'free_forever' is admin-only and must never be self-assignable.
-const SELF_SERVICE_PLANS = ["trial", "pro", "ultra_pro"] as const;
+// Plans a user can self-select on the choose-plan page (see SELF_SERVICE_PLANS:
+// 'free_forever' is admin-only and must never be self-assignable).
 type SelfServicePlan = (typeof SELF_SERVICE_PLANS)[number];
 
 function isSelfServicePlan(name: string): name is SelfServicePlan {
@@ -57,27 +62,67 @@ export async function choosePlan(
     trialDays = setting?.value?.days ?? 30;
   }
 
-  const useTrial = !isFree && trialEnabled;
-  const trialEndsAt = useTrial
-    ? new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000).toISOString()
-    : null;
-  const status = isFree ? "trial" : trialEnabled ? "trial" : "expired";
-
   // Normalize and validate the billing phone (254XXXXXXXXX format)
-  const billingPhone = useTrial && rawPhone ? normalizePhone(rawPhone) : null;
-  const autoBillAtEnd = billingPhone !== null;
+  const billingPhone = rawPhone ? normalizePhone(rawPhone) : null;
 
-  await db
+  // What this user may do is decided from the CURRENT subscription, never from
+  // the request alone: no new trial after one was used, no touching an active
+  // paid period, no touching admin-managed plans. See lib/subscription/planChange.
+  const { data: current } = await db
     .from("subscriptions")
-    .update({
-      plan_id: plan.id,
-      status,
-      trial_ends_at: trialEndsAt,
-      billing_phone: billingPhone,
-      auto_bill_at_end: autoBillAtEnd,
-      billing_cycle: billingCycle,
-    })
-    .eq("user_id", user.id);
+    .select(
+      "id, status, plan_id, trial_ends_at, current_period_end, is_admin_override, trial_billing_initiated_at",
+    )
+    .eq("user_id", user.id)
+    .single<CurrentSubscription>();
+
+  const decision = decidePlanChange({
+    sub: current ?? null,
+    targetPlanId: plan.id as string,
+    targetPlanName: planName,
+    targetIsFree: isFree || plan.price_kes === 0,
+    trialEnabled,
+    trialDays,
+    billingPhone,
+    billingCycle: billingCycle === "annual" ? "annual" : "monthly",
+    now: new Date(),
+  });
+
+  if (decision.kind === "deny") redirect(decision.redirectTo);
+
+  // Conditional write: it only lands if the row is still in the state the
+  // decision was made on, so two concurrent requests cannot both win.
+  const { data: updated, error: updateError } = await db
+    .from("subscriptions")
+    .update(decision.patch)
+    .eq("id", current!.id)
+    .eq("status", current!.status)
+    .eq("plan_id", current!.plan_id)
+    .eq("is_admin_override", false)
+    .select("id");
+
+  if (updateError || !updated?.length) redirect("/choose-plan");
+
+  // A trial is only newly granted when the decision sets trial_ends_at.
+  if (typeof decision.patch.trial_ends_at === "string") {
+    await recordSubscriptionEvent({
+      userId: user.id,
+      eventType: "trial_started",
+      before: {
+        id: current!.id,
+        status: current!.status,
+        plan_id: current!.plan_id,
+      },
+      toStatus: "trial",
+      toPlanId: plan.id as string,
+      actorType: "user",
+      actorId: user.id,
+      metadata: {
+        plan: planName,
+        trial_ends_at: decision.patch.trial_ends_at,
+      },
+    });
+  }
 
   redirect("/dashboard");
 }
@@ -112,7 +157,9 @@ export async function updateBillingPhone(rawPhone: string) {
   // Only update billing phone for active paid-plan trials
   const { data: sub } = await adminDb()
     .from("subscriptions")
-    .select("status, subscription_plans!inner(price_kes)")
+    .select(
+      "status, subscription_plans!subscriptions_plan_id_fkey!inner(price_kes)",
+    )
     .eq("user_id", user.id)
     .eq("status", "trial")
     .single<{

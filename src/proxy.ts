@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { hostKind, resolveHostRedirect } from "@/lib/hosts";
 
 // Routes inside the (shop) group that require an authenticated session.
 // Listed explicitly so new public routes don't accidentally get locked out.
@@ -7,11 +8,15 @@ const SHOP_PREFIXES = [
   "/dashboard",
   "/pos",
   "/inventory",
-  "/finder",
+  "/stock-alerts",
+  "/stock-ledger",
+  "/transfers",
   "/reports",
   "/settings",
   "/activity",
   "/customers",
+  "/suppliers",
+  "/purchases",
   "/sales",
   "/profile",
   "/billing",
@@ -23,6 +28,10 @@ function isShopRoute(pathname: string): boolean {
   return SHOP_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
+function isAdminRoute(pathname: string): boolean {
+  return pathname === "/admin" || pathname.startsWith("/admin/");
+}
+
 function isAuthRoute(pathname: string): boolean {
   return pathname === "/login" || pathname === "/signup";
 }
@@ -30,12 +39,24 @@ function isAuthRoute(pathname: string): boolean {
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
 
+  // Host routing (kazivida.com / app. / superadmin.). Unknown hosts (localhost, the
+  // old *.vercel.app address) get no rules, so nothing changes for them.
+  const kind = hostKind(request.headers.get("host"));
+  const hostTarget = resolveHostRedirect({
+    kind,
+    pathname,
+    search: request.nextUrl.search,
+  });
+  if (hostTarget) return NextResponse.redirect(hostTarget);
+
   const isShop = isShopRoute(pathname);
+  const isAdmin = isAdminRoute(pathname);
+  const isProtected = isShop || isAdmin;
   const isRoot = pathname === "/";
   const isAuth = isAuthRoute(pathname);
 
   // Fast-path: skip routes that need neither protection nor auth-based redirection.
-  if (!isShop && !isRoot && !isAuth) return NextResponse.next();
+  if (!isProtected && !isRoot && !isAuth) return NextResponse.next();
 
   // Allow auth callbacks and auth errors on root (email confirmation, OTP, OAuth) to reach AuthCallbackHandler.
   if (
@@ -57,11 +78,15 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   // Fast-path for guests: unauthenticated visitors hitting root or login/signup
   // bypass Supabase network calls completely, keeping landing page load instantaneous.
   if (!hasAuthCookie && (isRoot || isAuth)) {
+    // The app host has no landing page: a guest at "/" goes straight to login.
+    if (kind === "app" && isRoot) {
+      return NextResponse.redirect(new URL("/login", request.url));
+    }
     return NextResponse.next();
   }
 
-  // Fast-path for unauthenticated users hitting a protected shop route: redirect to /login immediately.
-  if (!hasAuthCookie && isShop) {
+  // Fast-path for unauthenticated users hitting a protected route: redirect to /login immediately.
+  if (!hasAuthCookie && isProtected) {
     const loginUrl = new URL("/login", request.url);
     return NextResponse.redirect(loginUrl);
   }
@@ -112,8 +137,8 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
       return response;
     }
 
-    // Unauthenticated user trying to access a protected shop route
-    if (isShop) {
+    // Unauthenticated user trying to access a protected shop or admin route
+    if (isProtected) {
       const loginUrl = new URL("/login", request.url);
       return NextResponse.redirect(loginUrl);
     }

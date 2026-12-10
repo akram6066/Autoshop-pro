@@ -1,36 +1,40 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/admin/db";
-import { activateProShops } from "@/lib/subscription";
 import { logEvent } from "@/lib/admin/logger";
+import { isValidCallbackToken, parseStkCallback } from "@/lib/mpesa/callback";
+import {
+  SETTLED_OUTCOMES,
+  verifyAndConfirmMpesaPayment,
+} from "@/lib/mpesa/confirm";
 
-// Exponential backoff retry — guards against transient DB failures during
-// subscription activation after a successful payment.
-async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      return await fn();
-    } catch (err) {
-      if (attempt === maxAttempts - 1) throw err;
-      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
-    }
-  }
-  throw new Error("unreachable");
-}
-
-// Daraja calls this URL after the customer confirms/declines payment on their phone.
-// The [token] path segment acts as a shared secret — requests with a wrong token
-// are rejected before any DB work, preventing replay attacks from third parties.
+// Daraja calls this URL after the customer confirms/declines payment on their
+// phone. The [token] path segment is a shared secret: requests with a wrong
+// token get a 404 before any parsing or database work.
+//
+// The callback is only a HINT that something happened. Before anything is
+// activated, the payment is verified with Daraja itself (STK Push Query) and
+// the result is applied by ONE database function that also checks the stored
+// amount, phone and receipt (see lib/mpesa/confirm.ts). If Daraja cannot
+// answer yet, nothing changes and the reconcile job settles the payment later.
+//
+// Logging rule: the token is part of the URL, so this file never logs the URL,
+// the request headers or the raw body. Only fixed messages and our own ids.
+//
+// Daraja is always answered 200: it does not usefully retry, and the response
+// must not reveal what we decided. Problems are recorded for an administrator.
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ token: string }> },
 ) {
   const { token } = await params;
-  const expectedSecret = process.env.MPESA_CALLBACK_SECRET;
 
-  if (!expectedSecret || token !== expectedSecret) {
+  if (!isValidCallbackToken(token, process.env.MPESA_CALLBACK_SECRET)) {
     console.warn("[mpesa/callback] Invalid callback token");
     return new NextResponse(null, { status: 404 });
   }
+
+  const accepted = () =>
+    NextResponse.json({ ResultCode: 0, ResultDesc: "Accepted" });
 
   let body: unknown;
   try {
@@ -39,149 +43,85 @@ export async function POST(
     return NextResponse.json({ ResultCode: 0 });
   }
 
-  const callback = (body as Record<string, unknown>)?.Body as
-    | Record<string, unknown>
-    | undefined;
-  const stkCallback = callback?.stkCallback as
-    | Record<string, unknown>
-    | undefined;
-  // Always return 200 to Daraja even on our errors (otherwise it retries)
-  if (!stkCallback) return NextResponse.json({ ResultCode: 0 });
-
-  const { CheckoutRequestID, ResultCode, ResultDesc, CallbackMetadata } =
-    stkCallback as {
-      CheckoutRequestID: string;
-      ResultCode: number;
-      ResultDesc: string;
-      CallbackMetadata:
-        | { Item: { Name: string; Value: unknown }[] }
-        | undefined;
-    };
+  const parsed = parseStkCallback(body);
+  if (!parsed.ok) {
+    // e.g. a non-STK payload. Nothing to act on; do not echo it anywhere.
+    console.warn(
+      "[mpesa/callback] Ignored a callback with an unexpected shape",
+    );
+    return NextResponse.json({ ResultCode: 0 });
+  }
+  const cb = parsed.data;
 
   try {
-    const db = adminDb();
+    const result = await verifyAndConfirmMpesaPayment(adminDb(), cb);
 
-    if (ResultCode !== 0) {
-      // Only update if still pending — prevents replaying a completed payment as failed
-      await db
-        .from("mpesa_payments")
-        .update({
-          status: "failed",
-          result_code: ResultCode,
-          result_desc: ResultDesc,
-        })
-        .eq("checkout_request_id", CheckoutRequestID)
-        .eq("status", "pending");
-      return NextResponse.json({ ResultCode: 0 });
-    }
-
-    // Extract M-Pesa receipt number from callback metadata
-    const items: { Name: string; Value: unknown }[] =
-      CallbackMetadata?.Item ?? [];
-    const receipt =
-      (items.find((i) => i.Name === "MpesaReceiptNumber")?.Value as string) ??
-      null;
-
-    // Mark payment completed — idempotency guard: only act on pending payments.
-    // If this checkout_request_id was already completed (Daraja retry), the update
-    // matches zero rows and `payment` is null, so we skip re-activation.
-    const { data: payment } = await db
-      .from("mpesa_payments")
-      .update({
-        status: "completed",
-        mpesa_receipt_number: receipt,
-        result_code: 0,
-        result_desc: ResultDesc,
-        completed_at: new Date().toISOString(),
-      })
-      .eq("checkout_request_id", CheckoutRequestID)
-      .eq("status", "pending")
-      .select("subscription_id, user_id, target_plan_name, billing_cycle")
-      .single();
-
-    if (!payment) return NextResponse.json({ ResultCode: 0 });
-
-    // Activate the plan the user chose (pro or ultra_pro), default pro
-    const paymentData = payment as {
-      subscription_id: string | null;
-      user_id: string | null;
-      target_plan_name: string | null;
-      billing_cycle: "monthly" | "annual" | null;
-    };
-    const planName =
-      paymentData.target_plan_name === "ultra_pro" ? "ultra_pro" : "pro";
-
-    const { data: chosenPlan } = await db
-      .from("subscription_plans")
-      .select("id")
-      .eq("name", planName)
-      .single();
-
-    try {
-      // Wrap both subscription update and shop activation in retry logic.
-      // Payment is already marked completed — we must not lose this activation.
-      await withRetry(async () => {
-        if (paymentData.subscription_id && chosenPlan) {
-          const { data: existingSub } = await db
-            .from("subscriptions")
-            .select("current_period_end")
-            .eq("id", paymentData.subscription_id)
-            .single();
-
-          const isAnnual = paymentData.billing_cycle === "annual";
-          const daysToAdd = isAnnual ? 365 : 30;
-
-          const base =
-            existingSub?.current_period_end &&
-            new Date(existingSub.current_period_end) > new Date()
-              ? new Date(existingSub.current_period_end)
-              : new Date();
-          base.setDate(base.getDate() + daysToAdd);
-
-          const { error: subErr } = await db
-            .from("subscriptions")
-            .update({
-              plan_id: chosenPlan.id,
-              status: "active",
-              current_period_end: base.toISOString(),
-              billing_cycle: paymentData.billing_cycle ?? "monthly",
-              updated_at: new Date().toISOString(),
-            })
-            .eq("id", paymentData.subscription_id);
-
-          if (subErr) throw subErr;
-        }
-
-        if (paymentData.user_id) {
-          await activateProShops(paymentData.user_id, planName);
-        }
-      });
-    } catch (activationErr) {
-      // All 3 retry attempts failed. Payment is marked completed but subscription
-      // is not active. Log a critical admin alert for immediate manual reconciliation.
+    if (!result.ok) {
       await logEvent({
         category: "shop_management",
         level: "error",
-        message: `RECONCILE REQUIRED: M-Pesa payment ${CheckoutRequestID} completed but subscription activation failed after 3 attempts`,
+        message: `RECONCILE REQUIRED: M-Pesa payment ${cb.checkoutRequestId} could not be confirmed (${result.reason})`,
         details: {
-          checkoutRequestId: CheckoutRequestID,
-          userId: paymentData.user_id,
-          subscriptionId: paymentData.subscription_id,
-          planName,
-          error: String(activationErr),
+          checkoutRequestId: cb.checkoutRequestId,
+          resultCode: cb.resultCode,
+          reason: result.reason,
         },
       }).catch(console.error);
-
-      console.error(
-        "[mpesa/callback] activation failed after retries:",
-        activationErr,
-      );
+      return accepted();
     }
 
-    return NextResponse.json({ ResultCode: 0, ResultDesc: "Accepted" });
+    const { outcome, paymentId, userId, reason, contradiction } = result.detail;
+
+    if (contradiction) {
+      // The callback and Daraja disagreed. Daraja was believed; someone may be
+      // sending forged callbacks.
+      await logEvent({
+        category: "shop_management",
+        level: "warning",
+        message: `M-Pesa callback ${cb.checkoutRequestId} contradicted Daraja's own answer`,
+        details: {
+          checkoutRequestId: cb.checkoutRequestId,
+          callbackResultCode: cb.resultCode,
+          outcome,
+        },
+      }).catch(console.error);
+    }
+
+    if (
+      outcome === "verification_pending" ||
+      outcome === "verification_unavailable"
+    ) {
+      // Nothing was changed. The reconcile job asks Daraja again.
+      await logEvent({
+        category: "shop_management",
+        level: "warning",
+        message: `M-Pesa payment ${cb.checkoutRequestId} could not be verified yet (${outcome}); reconciliation will retry`,
+        details: { checkoutRequestId: cb.checkoutRequestId, outcome, reason },
+      }).catch(console.error);
+    } else if (!SETTLED_OUTCOMES.includes(outcome)) {
+      await logEvent({
+        category: "shop_management",
+        level: "error",
+        message: `RECONCILE REQUIRED: M-Pesa callback ${cb.checkoutRequestId} was held (${outcome})`,
+        details: {
+          checkoutRequestId: cb.checkoutRequestId,
+          outcome,
+          paymentId,
+          userId,
+          // the receipt and amount help the administrator; the phone number
+          // is deliberately left out
+          receipt: cb.receipt,
+          amountReceived: cb.amount,
+        },
+      }).catch(console.error);
+    }
   } catch (err) {
-    // Daraja retries on non-200; always return 200 and log for manual reconciliation.
-    console.error("[mpesa/callback] unhandled error:", err);
-    return NextResponse.json({ ResultCode: 0 });
+    // Never log the error object: it can echo request data.
+    console.error(
+      "[mpesa/callback] unhandled error:",
+      err instanceof Error ? err.name : "unknown",
+    );
   }
+
+  return accepted();
 }

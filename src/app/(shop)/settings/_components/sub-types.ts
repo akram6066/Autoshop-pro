@@ -12,6 +12,8 @@ export interface SubPlan {
 export interface SubInfo {
   status: string;
   isActive: boolean;
+  /** Past the period end but inside the grace window: paid limits still apply. */
+  inGrace?: boolean;
   daysLeft: number;
   isAdminOverride: boolean;
   trialEndsAt?: string | null;

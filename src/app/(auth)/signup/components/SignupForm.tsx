@@ -53,6 +53,7 @@ export default function SignupForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [error, setError] = useState("");
+  const [accountExists, setAccountExists] = useState(false);
   const [done, setDone] = useState(false);
   const [smtpFailed, setSmtpFailed] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<
@@ -106,6 +107,7 @@ export default function SignupForm() {
     }
 
     setFieldErrors({});
+    setAccountExists(false);
     setIsLoading(true);
     try {
       // MX check — catches dead/mistyped domains before calling Supabase
@@ -163,6 +165,18 @@ export default function SignupForm() {
         return;
       }
 
+      // Supabase hides duplicate emails (enumeration protection): it returns a
+      // fake user with an empty `identities` array, no session, and sends NO
+      // email. Detect that so the user isn't left waiting for a mail that
+      // never arrives.
+      if (authData.user.identities?.length === 0) {
+        setAccountExists(true);
+        setError(
+          "You already have an account with this email. Please sign in instead. If you forgot your password, use “Forgot password” on the sign-in page.",
+        );
+        return;
+      }
+
       if (!authData.session) {
         setDone(true);
         return;
@@ -209,21 +223,19 @@ export default function SignupForm() {
         <div className="lg:hidden text-center mb-8">
           <Image
             src="/logo.svg"
-            alt="AutoShop Pro"
-            width={260}
-            height={60}
+            alt="Kazivida"
+            width={218}
+            height={48}
             className="h-9 w-auto mx-auto dark:hidden"
-            style={{ width: "auto", height: "auto" }}
             priority
             loading="eager"
           />
           <Image
             src="/logo-dark.svg"
-            alt="AutoShop Pro"
-            width={260}
-            height={60}
+            alt="Kazivida"
+            width={218}
+            height={48}
             className="h-9 w-auto mx-auto hidden dark:block"
-            style={{ width: "auto", height: "auto" }}
             priority
             loading="eager"
           />
@@ -430,9 +442,24 @@ export default function SignupForm() {
 
             {error && <ErrorBox message={error} />}
 
+            {error && accountExists && (
+              <Link
+                href={`/login?${[
+                  `email=${encodeURIComponent(email.trim())}`,
+                  planParam ? `plan=${planParam}` : "",
+                  planParam && intervalParam ? `interval=${intervalParam}` : "",
+                ]
+                  .filter(Boolean)
+                  .join("&")}`}
+                className="w-full flex items-center justify-center gap-2 px-6 py-3 border border-brand-600 text-brand-400 hover:text-brand-300 font-bold rounded-xl transition-colors"
+              >
+                Sign in with this email →
+              </Link>
+            )}
+
             <button
               type="submit"
-              className="w-full flex items-center justify-center gap-2 px-6 py-3.5 bg-brand-600 hover:bg-brand-500 text-white font-bold rounded-xl transition-colors shadow-[0_0_20px_rgba(99,102,241,0.3)] mt-2"
+              className="w-full flex items-center justify-center gap-2 px-6 py-3.5 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl transition-colors shadow-[0_0_20px_rgba(59,110,245,0.3)] mt-2"
               disabled={isLoading}
             >
               {isLoading ? (
@@ -496,4 +523,3 @@ export default function SignupForm() {
     </div>
   );
 }
-

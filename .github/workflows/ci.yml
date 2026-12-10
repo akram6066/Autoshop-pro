@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, staging]
   pull_request:
-    branches: [main]
+    branches: [main, staging]
 
 jobs:
   ci:
@@ -28,6 +28,14 @@ jobs:
 
       - name: Type-check
         run: npx tsc --noEmit
+
+      - name: Unit tests
+        run: npm test
+
+      # Executes supabase/migrations on an in-process PostgreSQL 16 (PGlite).
+      # No database service, network access or secrets required.
+      - name: Database migration tests (PGlite)
+        run: npm run test:db
 
       - name: Build
         run: npm run build

@@ -1,13 +1,16 @@
 import { describe, it, expect } from "vitest";
+import * as XLSX from "xlsx";
 import {
   buildRow,
   detectFields,
   findHeaderRow,
+  generateExcelTemplate,
   ignoredColumns,
   markDuplicates,
   matchRoom,
   parseCsv,
   parseEditedNumber,
+  parseFile,
   readNumber,
   type BuildContext,
 } from "@/lib/import/inventorySheet";
@@ -392,5 +395,138 @@ describe("parseEditedNumber", () => {
     expect(parseEditedNumber("", true)).toBe(0);
     expect(parseEditedNumber("3.9", true)).toBe(3);
     expect(parseEditedNumber("3.9", false)).toBe(3.9);
+  });
+});
+
+describe("parseFile and file formats", () => {
+  it("parses standard CSV files", async () => {
+    const csvData = "name,size,quantity,price\nTyre,205/55R16,10,5000\n";
+    const file = new File([csvData], "inventory.csv", { type: "text/csv" });
+    const result = await parseFile(file);
+
+    expect(result.rawHeaders).toEqual(["name", "size", "quantity", "price"]);
+    expect(result.rawData).toHaveLength(1);
+    expect(result.rawData[0]).toEqual(["Tyre", "205/55R16", "10", "5000"]);
+  });
+
+  it("parses files with .cvc typo extension", async () => {
+    const csvData = "name,size,price\nBattery,MF55,8500\n";
+    const file = new File([csvData], "items.cvc", { type: "text/plain" });
+    const result = await parseFile(file);
+
+    expect(result.rawHeaders).toEqual(["name", "size", "price"]);
+    expect(result.rawData).toHaveLength(1);
+    expect(result.rawData[0]).toEqual(["Battery", "MF55", "8500"]);
+  });
+
+  it("parses tab-separated TSV files", async () => {
+    const tsvData = "name\tsize\tprice\nSpark Plug\tBKR6E\t450\n";
+    const file = new File([tsvData], "inventory.tsv", {
+      type: "text/tab-separated-values",
+    });
+    const result = await parseFile(file);
+
+    expect(result.rawHeaders).toEqual(["name", "size", "price"]);
+    expect(result.rawData).toHaveLength(1);
+    expect(result.rawData[0]).toEqual(["Spark Plug", "BKR6E", "450"]);
+  });
+
+  it("parses modern Excel .xlsx files", async () => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ["name", "size", "sku", "category", "location", "quantity", "price"],
+      ["Brake Fluid", "500ml", "BF-500", "Fluids", "Shelf B", 20, 800],
+    ]);
+    XLSX.utils.book_append_sheet(wb, ws, "Inventory");
+    const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+    const file = new File([buf], "stock.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+
+    const result = await parseFile(file);
+    expect(result.rawHeaders).toEqual([
+      "name",
+      "size",
+      "sku",
+      "category",
+      "location",
+      "quantity",
+      "price",
+    ]);
+    expect(result.rawData).toHaveLength(1);
+    expect(result.rawData[0][0]).toBe("Brake Fluid");
+    expect(result.rawData[0][1]).toBe("500ml");
+    expect(result.rawData[0][5]).toBe(20);
+    expect(result.rawData[0][6]).toBe(800);
+  });
+
+  it("parses legacy Excel .xls (BIFF8) files", async () => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ["name", "size", "price"],
+      ["Engine Oil 10W40", "4L", 3200],
+    ]);
+    XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
+    const buf = XLSX.write(wb, { bookType: "biff8", type: "array" });
+    const file = new File([buf], "legacy.xls", {
+      type: "application/vnd.ms-excel",
+    });
+
+    const result = await parseFile(file);
+    expect(result.rawHeaders).toEqual(["name", "size", "price"]);
+    expect(result.rawData).toHaveLength(1);
+    expect(result.rawData[0][0]).toBe("Engine Oil 10W40");
+    expect(result.rawData[0][1]).toBe("4L");
+    expect(result.rawData[0][2]).toBe(3200);
+  });
+
+  it("generates a valid Excel template (.xlsx)", async () => {
+    const bytes = await generateExcelTemplate();
+    expect(bytes).toBeInstanceOf(Uint8Array);
+    expect(bytes.length).toBeGreaterThan(0);
+
+    const wb = XLSX.read(bytes, { type: "array" });
+    expect(wb.SheetNames).toContain("Inventory Template");
+    const ws = wb.Sheets["Inventory Template"];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1 });
+    expect(rows[0]).toEqual([
+      "name",
+      "size",
+      "sku",
+      "category",
+      "location",
+      "quantity",
+      "min_stock",
+      "price",
+    ]);
+  });
+});
+
+describe("buying cost column", () => {
+  const H = ["Name", "Size", "SKU", "Qty", "Price", "Buying Cost"];
+  const row = (cells: unknown[]) => buildRow(H, cells, {}, "Tire", 0, {}, CTX);
+
+  it("is read as text; blank means unknown (never 0) and does not flag the row", () => {
+    expect(row(["A", "1", "S", 2, 100, ""])).toMatchObject({
+      cost: "",
+      error: undefined,
+    });
+    expect(row(["A", "1", "S", 2, 100, "6000"]).cost).toBe("6000");
+  });
+  it("accepts thousands separators and flags anything unreadable instead of guessing", () => {
+    expect(row(["A", "1", "S", 2, 100, "6,000"]).cost).toBe("6000");
+    expect(row(["A", "1", "S", 2, 100, "12abc"])).toMatchObject({
+      cost: "12abc",
+      error: "Fix buying cost",
+    });
+    expect(row(["A", "1", "S", 2, 100, "-5"]).error).toBe("Fix buying cost");
+  });
+  it("is recognised only by buying-style headers, so an old 'Cost' header still means selling price", () => {
+    expect([...detectFields(["Name", "Size", "Buying Price"])]).toContain(
+      "cost",
+    );
+    const f = detectFields(["Name", "Size", "Cost"]);
+    expect(f.has("price")).toBe(true);
+    expect(f.has("cost")).toBe(false);
   });
 });

@@ -247,10 +247,17 @@ body {
   transform: translateY(0);
 }
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   .reveal {
     opacity: 1;
     transform: none;
     transition: none;
+  }
+  .menu-slide-in,
+  .menu-slide-out {
+    animation: none;
   }
 }
 
@@ -293,9 +300,9 @@ body {
 .card-hover:hover {
   transform: translateY(-4px);
   box-shadow:
-    0 16px 48px rgba(99, 102, 241, 0.14),
+    0 16px 48px rgba(59, 110, 245, 0.14),
     0 4px 16px rgba(0, 0, 0, 0.06);
-  border-color: rgba(99, 102, 241, 0.22) !important;
+  border-color: rgba(59, 110, 245, 0.22) !important;
 }
 .card-hover-dark {
   transition:
@@ -307,7 +314,7 @@ body {
 .card-hover-dark:hover {
   transform: translateY(-4px);
   box-shadow:
-    0 16px 48px rgba(99, 102, 241, 0.28),
+    0 16px 48px rgba(59, 110, 245, 0.28),
     0 4px 16px rgba(0, 0, 0, 0.5);
   background: rgba(255, 255, 255, 0.07) !important;
   border-color: rgba(139, 92, 246, 0.4) !important;
@@ -320,8 +327,8 @@ body {
 }
 .shop-card:hover {
   transform: translateY(-3px);
-  box-shadow: 0 8px 28px rgba(99, 102, 241, 0.12);
-  border-color: rgba(99, 102, 241, 0.28) !important;
+  box-shadow: 0 8px 28px rgba(59, 110, 245, 0.12);
+  border-color: rgba(59, 110, 245, 0.28) !important;
 }
 
 /* ── Nav link with animated underline ─────────────────────────────────────── */
@@ -417,7 +424,7 @@ body {
   .stat-card:hover {
     transform: translateY(-3px);
     box-shadow:
-      0 8px 32px rgba(99, 102, 241, 0.18),
+      0 8px 32px rgba(59, 110, 245, 0.18),
       0 2px 8px rgba(0, 0, 0, 0.06);
   }
 }
@@ -425,7 +432,7 @@ body {
 /* stats bar: fully rounded standalone card on all sizes */
 .hero-stats-bar {
   border-radius: var(--radius-lg);
-  border: 1px solid rgba(99, 102, 241, 0.15);
+  border: 1px solid rgba(59, 110, 245, 0.15);
 }
 
 /* stat cell responsive padding */
@@ -477,7 +484,7 @@ body {
 .hero-cta-secondary:hover {
   transform: translateY(-2px);
   background: var(--color-surface-2) !important;
-  border-color: rgba(99, 102, 241, 0.32) !important;
+  border-color: rgba(59, 110, 245, 0.32) !important;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.09);
 }
 .hero-cta-secondary:active {
@@ -542,14 +549,14 @@ body {
   --color-ink-tertiary: #71717a; /* Zinc 500 */
   --color-ink-ghost: #52525b; /* Zinc 600 */
 
-  --color-brand-50: #eef2ff;
-  --color-brand-100: #e0e7ff;
-  --color-brand-200: #c7d2fe;
-  --color-brand-400: #818cf8;
-  --color-brand-500: #6366f1; /* Electric Indigo Accent */
-  --color-brand-600: #4f46e5;
-  --color-brand-700: #4338ca;
-  --color-brand-800: #3730a3;
+  --color-brand-50: #f0f4ff;
+  --color-brand-100: #dce6fe;
+  --color-brand-200: #bacffe;
+  --color-brand-400: #7fa0ff;
+  --color-brand-500: #3b6ef5; /* Kazivida Brand Blue */
+  --color-brand-600: #2752e8;
+  --color-brand-700: #1e3fd1;
+  --color-brand-800: #1a32a8;
 
   --color-success: #10b981;
   --color-success-light: #064e3b;
@@ -571,7 +578,7 @@ body {
   background-color: var(--color-surface-0);
   background-image: radial-gradient(
     circle at top,
-    rgba(99, 102, 241, 0.05),
+    rgba(59, 110, 245, 0.05),
     transparent 60%
   );
   color: var(--color-ink-primary);
@@ -626,39 +633,72 @@ body {
   animation: gradient 4s ease infinite;
 }
 
-/* %% Print Receipt Styles %% */
+/* %% Print Receipt Styles (US Letter, fit to page) %% */
 @page {
-  margin: 0;
-  size: 80mm auto;
+  size: letter portrait;
+  margin: 0.45in 0.5in;
 }
 
 @media print {
-  /* Hide everything by default */
-  body * {
-    visibility: hidden;
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
-  /* Show only the printable receipt component and its children */
-  #printable-receipt,
-  #printable-receipt * {
-    visibility: visible;
+  /* When a receipt is mounted, print only the receipt so app chrome never adds blank pages */
+  body:has(> #printable-receipt) > :not(#printable-receipt) {
+    display: none !important;
   }
 
-  /* Position the receipt absolutely at top left */
   #printable-receipt {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    max-width: 80mm;
-    margin: 0 auto;
-    padding: 4mm; /* Add padding back to prevent text clipping at the edges */
-    box-shadow: none;
-    border: none;
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    box-shadow: none !important;
+    border: none !important;
   }
 
-  @page {
-    margin: 0;
-    size: auto;
+  #printable-receipt thead {
+    display: table-header-group;
+  }
+
+  #printable-receipt tr,
+  #printable-receipt .receipt-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+/* ─── Shop header height ──────────────────────────────────────────────────────
+   One source of truth for everything that sits under or beside the sticky shop
+   header (mobile menu, popups, sticky sub-headers, POS panel height).
+   --header-offset is where sticky content should stick: it drops to 0 on mobile
+   while the header is auto-hidden (data-header-hidden is set by ShopHeader). */
+:root {
+  --header-h: 4rem;
+  --header-offset: var(--header-h);
+}
+@media (min-width: 1024px) {
+  :root {
+    --header-h: 4.5rem;
+  }
+}
+@media (max-width: 1023px) {
+  :root[data-header-hidden="true"] {
+    --header-offset: 0px;
   }
 }

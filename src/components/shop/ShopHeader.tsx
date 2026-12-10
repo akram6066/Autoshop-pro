@@ -2,15 +2,18 @@
 
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { SyncBadge } from "./SyncBadge";
 import { NotificationBell } from "./NotificationBell";
 import { ShopSwitcher } from "./ShopSwitcher";
-import { NAV } from "@/lib/nav";
+import { NavList, useVisibleNav } from "./NavList";
+import { GlobalSearch } from "./search/GlobalSearch";
 import {
   useAuthStore,
   selectProfile,
+  selectShops,
   selectIsPaidPlan,
   selectPlanName,
 } from "@/stores/authStore";
@@ -18,18 +21,10 @@ import {
 interface ShopHeaderProps {
   role: string | null;
   shopId: string | null;
-  sidebarOpen: boolean;
-  onToggleSidebar: () => void;
   onSignOut: () => Promise<void>;
 }
 
-export function ShopHeader({
-  role,
-  shopId,
-  sidebarOpen,
-  onToggleSidebar,
-  onSignOut,
-}: ShopHeaderProps) {
+export function ShopHeader({ role, shopId, onSignOut }: ShopHeaderProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -37,6 +32,12 @@ export function ShopHeader({
   const profile = useAuthStore(selectProfile);
   const user = useAuthStore((s) => s.user);
   const isPaidPlan = useAuthStore(selectIsPaidPlan);
+  // Staff-only accounts have nothing to switch to or manage. Keyed on owning ANY
+  // shop (not the active shop's role) so an owner who is staff elsewhere can
+  // still get back to their own shop.
+  const canSwitchShops = useAuthStore(selectShops).some(
+    (s) => s.role === "owner",
+  );
   const planName = useAuthStore(selectPlanName);
 
   let supportHref = "/contact";
@@ -77,13 +78,59 @@ export function ShopHeader({
     setMobileOpen(false);
   }, [pathname]);
 
-  const visibleNav = NAV.filter(
-    (n) => (!n.ownerOnly || role === "owner") && (!n.paidOnly || isPaidPlan),
-  );
+  // Mobile only: slide the header away while scrolling down, bring it back on
+  // any upward scroll. Desktop keeps it fixed.
+  const [scrolledAway, setScrolledAway] = useState(false);
+  useEffect(() => {
+    const mobile = window.matchMedia("(max-width: 1023px)");
+    let lastY = window.scrollY;
+    let frame = 0;
+
+    function update() {
+      frame = 0;
+      const y = window.scrollY;
+      if (!mobile.matches || y < 80) {
+        setScrolledAway(false);
+        lastY = y;
+        return;
+      }
+      const delta = y - lastY;
+      if (Math.abs(delta) < 8) return; // ignore jitter / momentum noise
+      setScrolledAway(delta > 0);
+      lastY = y;
+    }
+    function onScroll() {
+      if (!frame) frame = requestAnimationFrame(update);
+    }
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  // Never hide while a menu is open (the user is interacting with the header).
+  const hidden = scrolledAway && !mobileOpen && !userMenuOpen;
+
+  // Let sticky content elsewhere follow the header (see --header-offset in globals.css).
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.headerHidden = String(hidden);
+    return () => {
+      delete root.dataset.headerHidden;
+    };
+  }, [hidden]);
+
+  const visibleNav = useVisibleNav(role, isPaidPlan);
 
   return (
     <header
-      className="sticky top-0 z-40 border-b border-[var(--color-border-subtle)]"
+      className={`sticky top-0 z-40 border-b border-[var(--color-border-subtle)] transition-transform duration-200 motion-reduce:transition-none ${
+        hidden ? "-translate-y-full" : "translate-y-0"
+      }`}
+      // Keyboard users tabbing into a hidden header bring it back.
+      onFocusCapture={() => setScrolledAway(false)}
       style={{
         background: "var(--color-popup-bg, #ffffff)",
         /* No backdrop-filter on the header — it creates a stacking context
@@ -91,81 +138,69 @@ export function ShopHeader({
            transparent/blurred. Use a solid opaque background instead. */
       }}
     >
-      <div className="flex items-center justify-between px-4 sm:px-6 h-20">
-        {/* Left Side (Hamburger / Logo / Desktop Toggle) */}
-        <div className="flex items-center gap-4">
-          {/* Mobile Logo & Hamburger */}
-          <div className="flex items-center gap-4 lg:hidden">
-            <button
-              type="button"
-              onClick={() => setMobileOpen((o) => !o)}
-              className="text-[var(--color-ink-secondary)] hover:text-[var(--color-ink-primary)] transition-colors p-2 -ml-2"
-            >
-              {mobileOpen ? (
-                <svg
-                  width="24"
-                  height="24"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M6 18L18 6M6 6l12 12"
-                  />
-                </svg>
-              ) : (
-                <svg
-                  width="24"
-                  height="24"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M4 6h16M4 12h16M4 18h16"
-                  />
-                </svg>
-              )}
-            </button>
-            <Link href="/dashboard" className="flex items-center gap-2">
-              <span className="text-[var(--color-ink-primary)] font-bold tracking-tight text-lg">
-                AutoShop Pro
-              </span>
-            </Link>
-          </div>
-
-          {/* Desktop Sidebar Toggle (Visible only when Sidebar is closed) */}
-          {!sidebarOpen && (
-            <div className="hidden lg:flex items-center">
-              <button
-                type="button"
-                onClick={onToggleSidebar}
-                className="p-2 -ml-2 text-[var(--color-ink-secondary)] hover:text-[var(--color-ink-primary)] rounded-lg hover:bg-[var(--color-surface-2)] transition-colors"
-                title="Open Sidebar"
+      <div className="flex items-center justify-between px-4 sm:px-6 h-[var(--header-h)]">
+        {/* Left Side (Mobile Hamburger & Logo) */}
+        <div className="flex items-center gap-4 lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileOpen((o) => !o)}
+            className="text-[var(--color-ink-secondary)] hover:text-[var(--color-ink-primary)] transition-colors p-2 -ml-2"
+          >
+            {mobileOpen ? (
+              <svg
+                width="24"
+                height="24"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth="2"
               >
-                <svg
-                  width="24"
-                  height="24"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M4 6h16M4 12h16M4 18h16"
-                  />
-                </svg>
-              </button>
-            </div>
-          )}
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M6 18L18 6M6 6l12 12"
+                />
+              </svg>
+            ) : (
+              <svg
+                width="24"
+                height="24"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M4 6h16M4 12h16M4 18h16"
+                />
+              </svg>
+            )}
+          </button>
+          <Link href="/dashboard" className="flex items-center gap-2">
+            <Image
+              src="/logo-color.svg"
+              alt="Kazivida"
+              width={218}
+              height={48}
+              priority
+              className="h-6 w-auto dark:hidden block"
+            />
+            <Image
+              src="/logo-dark.svg"
+              alt="Kazivida"
+              width={218}
+              height={48}
+              priority
+              className="h-6 w-auto hidden dark:block"
+            />
+          </Link>
+        </div>
+
+        {/* Search: icon pushed right on phones, optically centered with generous left space on desktop */}
+        <div className="flex-1 min-w-0 flex justify-end lg:justify-center px-2 sm:px-3 lg:pl-14 xl:pl-28 2xl:pl-44 lg:pr-6">
+          <GlobalSearch />
         </div>
 
         {/* Right side Tools */}
@@ -174,11 +209,15 @@ export function ShopHeader({
           <NotificationBell shopId={shopId} />
           <SyncBadge shopId={shopId} />
 
-          <div className="hidden sm:block h-6 w-px bg-[var(--color-border)] mx-1"></div>
+          {canSwitchShops && (
+            <div className="hidden sm:block h-6 w-px bg-[var(--color-border)] mx-1"></div>
+          )}
 
-          <div className="hidden sm:block">
-            <ShopSwitcher />
-          </div>
+          {canSwitchShops && (
+            <div className="hidden sm:block">
+              <ShopSwitcher />
+            </div>
+          )}
 
           {/* User Menu */}
           <div className="relative" ref={menuRef}>
@@ -271,40 +310,21 @@ export function ShopHeader({
 
       {/* Mobile nav - absolute overlay with overscroll-contain */}
       {mobileOpen && (
-        <nav className="lg:hidden absolute top-20 left-0 right-0 border-t border-[var(--color-border-subtle)] bg-[var(--color-surface-0)] h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain shadow-2xl z-50 no-scrollbar">
-          <div className="px-4 py-4 flex flex-col gap-2">
-            {visibleNav.map((item) => {
-              const active = pathname.startsWith(item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileOpen(false)}
-                  className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all ${
-                    active
-                      ? "bg-[var(--color-brand-50)] dark:bg-brand-500/10 text-brand-600 dark:text-brand-400 border border-brand-200 dark:border-brand-500/20"
-                      : "text-[var(--color-ink-secondary)] hover:text-[var(--color-ink-primary)] border border-transparent"
-                  }`}
-                >
-                  <span
-                    className={
-                      active
-                        ? "text-brand-600 dark:text-brand-400"
-                        : "text-[var(--color-ink-secondary)]"
-                    }
-                  >
-                    {item.icon}
-                  </span>
-                  {item.label}
-                </Link>
-              );
-            })}
+        <nav className="lg:hidden absolute top-[var(--header-h)] left-0 right-0 border-t border-[var(--color-border-subtle)] bg-[var(--color-surface-0)] h-[calc(100dvh-var(--header-h))] overflow-y-auto overscroll-contain shadow-2xl z-50 no-scrollbar">
+          <div className="px-4 py-4 flex flex-col gap-2 pb-24">
+            <NavList
+              items={visibleNav}
+              density="roomy"
+              onNavigate={() => setMobileOpen(false)}
+            />
 
             <div className="h-px bg-[var(--color-border-subtle)] my-2"></div>
 
-            <div className="px-4 py-2">
-              <ShopSwitcher />
-            </div>
+            {canSwitchShops && (
+              <div className="px-4 py-2">
+                <ShopSwitcher />
+              </div>
+            )}
 
             <button
               type="button"

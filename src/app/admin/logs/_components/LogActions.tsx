@@ -8,7 +8,16 @@ export function DeleteLogButton({ id }: { id: string }) {
 
   return (
     <button
-      onClick={() => startTransition(() => deleteLog(id))}
+      type="button"
+      onClick={() =>
+        startTransition(async () => {
+          try {
+            await deleteLog(id);
+          } catch {
+            // Ignore transient failure
+          }
+        })
+      }
       disabled={pending}
       title="Delete this log"
       style={{
@@ -48,8 +57,12 @@ export function PruneLogsButton({ oldCount }: { oldCount: number }) {
 
   function handlePrune() {
     startTransition(async () => {
-      await pruneOldLogs();
-      setOpen(false);
+      try {
+        await pruneOldLogs();
+        setOpen(false);
+      } catch {
+        setOpen(false);
+      }
     });
   }
 
@@ -192,8 +205,12 @@ export function ClearLogsButton({
 
   function handleClear() {
     startTransition(async () => {
-      await clearLogs(category, level);
-      setOpen(false);
+      try {
+        await clearLogs(category, level);
+        setOpen(false);
+      } catch {
+        setOpen(false);
+      }
     });
   }
 

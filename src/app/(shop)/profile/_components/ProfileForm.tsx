@@ -13,7 +13,10 @@ export function ProfileForm() {
   const user = useAuthStore(selectUser);
   const setAll = useAuthStore((s) => s.setAll);
 
-  const [fullName, setFullName] = useState(profile?.full_name || "");
+  // The profile is not persisted, so it can arrive after first render. Show the
+  // stored name until the user starts typing.
+  const [typedName, setTypedName] = useState<string | null>(null);
+  const fullName = typedName ?? profile?.full_name ?? "";
   const [isPending, startTransition] = useTransition();
   const mounted = useMounted();
 
@@ -66,7 +69,9 @@ export function ProfileForm() {
         <input
           className="input"
           value={fullName}
-          onChange={(e) => setFullName(e.target.value)}
+          onChange={(e) => {
+            setTypedName(e.target.value);
+          }}
           placeholder="e.g. Jane Doe"
           maxLength={200}
           required

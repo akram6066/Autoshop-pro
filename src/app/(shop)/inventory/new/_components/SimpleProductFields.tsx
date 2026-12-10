@@ -1,6 +1,8 @@
 "use client";
 
 import { NumInput } from "./NumInput";
+import { PriceInput } from "./PriceInput";
+import { CostInput } from "./CostInput";
 import { generateSku } from "@/lib/sku";
 
 interface Props {
@@ -9,6 +11,9 @@ interface Props {
   quantity: number;
   minStock: number;
   price: number;
+  /** Optional cost price as typed ("" = unknown). Owners only. */
+  costPrice?: string;
+  canSetCost?: boolean;
   useVariants: boolean;
   productName: string;
   category?: string;
@@ -18,6 +23,7 @@ interface Props {
   onQuantityChange: (v: number) => void;
   onMinStockChange: (v: number) => void;
   onPriceChange: (v: number) => void;
+  onCostPriceChange?: (v: string) => void;
 }
 
 export function SimpleProductFields({
@@ -26,6 +32,8 @@ export function SimpleProductFields({
   quantity,
   minStock,
   price,
+  costPrice = "",
+  canSetCost = false,
   useVariants,
   productName,
   category,
@@ -35,9 +43,10 @@ export function SimpleProductFields({
   onQuantityChange,
   onMinStockChange,
   onPriceChange,
+  onCostPriceChange,
 }: Props) {
   function autoFillSku() {
-    if (!sku.trim() && productName.trim() && size.trim()) {
+    if (!sku.trim() && productName.trim()) {
       onSkuChange(
         generateSku(productName, size, {
           category,
@@ -49,10 +58,13 @@ export function SimpleProductFields({
 
   return (
     <>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className="block text-sm font-medium mb-1.5">
-            Size <span style={{ color: "var(--color-danger)" }}>*</span>
+            Size{" "}
+            <span style={{ color: "var(--color-ink-ghost)", fontWeight: 400 }}>
+              (optional)
+            </span>
           </label>
           <input
             className="input"
@@ -61,7 +73,6 @@ export function SimpleProductFields({
             value={size}
             onChange={(e) => onSizeChange(e.target.value)}
             onBlur={autoFillSku}
-            required={!useVariants}
           />
         </div>
         <div>
@@ -90,7 +101,8 @@ export function SimpleProductFields({
         </div>
       </div>
 
-      <div className="grid grid-cols-3 lg:grid-cols-6 gap-4">
+      {/* items-end keeps every box on one line even if a label wraps on a narrow screen. */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 items-end">
         <div>
           <label className="block text-sm font-medium mb-1.5">
             Initial qty
@@ -105,8 +117,16 @@ export function SimpleProductFields({
           <label className="block text-sm font-medium mb-1.5">
             Price (KES)
           </label>
-          <NumInput value={price} onChange={onPriceChange} />
+          <PriceInput value={price} onChange={onPriceChange} />
         </div>
+        {canSetCost && onCostPriceChange && (
+          <div>
+            <label className="block text-sm font-medium mb-1.5 whitespace-nowrap">
+              Cost price (KES)
+            </label>
+            <CostInput value={costPrice} onChange={onCostPriceChange} />
+          </div>
+        )}
       </div>
     </>
   );

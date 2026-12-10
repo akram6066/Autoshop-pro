@@ -45,6 +45,12 @@ const KNOWN_PATTERNS: Array<{
     status: 401,
   },
   {
+    pattern: /shop_suspended/i,
+    message:
+      "This business is suspended, so new records can't be added. Please contact support.",
+    status: 403,
+  },
+  {
     pattern: /insufficient stock/i,
     message: "Not enough stock for this sale",
     status: 409,
@@ -89,8 +95,41 @@ const KNOWN_PATTERNS: Array<{
     status: 403,
   },
   {
-    pattern: /permission denied|not authorized|42501|unauthenticated/i,
-    message: "You need owner permissions to do this.",
+    pattern: /unauthenticated/i,
+    message: "Your session has expired. Please sign in again.",
+    status: 401,
+  },
+  {
+    pattern: /permission denied|not authorized|42501/i,
+    message:
+      "You do not have permission to do this. Ask the shop owner if you need access.",
+    status: 403,
+  },
+  {
+    pattern: /sales[ _-]monthly[ _-]limit/i,
+    message:
+      "Monthly sales limit reached for your plan. Upgrade to keep selling.",
+    status: 403,
+  },
+  {
+    pattern: /product[ _-]limit/i,
+    message:
+      "Product limit reached for your plan. Upgrade to add more products.",
+    status: 403,
+  },
+  {
+    pattern: /room[ _-]limit/i,
+    message: "Room limit reached for your plan.",
+    status: 403,
+  },
+  {
+    pattern: /category[ _-]limit/i,
+    message: "Category limit reached for your plan.",
+    status: 403,
+  },
+  {
+    pattern: /staff[ _-]limit/i,
+    message: "Staff limit reached for your plan.",
     status: 403,
   },
   {
@@ -98,27 +137,25 @@ const KNOWN_PATTERNS: Array<{
     message: "You have reached the limit for your plan",
     status: 403,
   },
-  {
-    pattern: /product[ _-]limit/i,
-    message: "Product limit reached. Free plan allows 50 products.",
-    status: 403,
-  },
-  {
-    pattern: /room[ _-]limit/i,
-    message: "Room limit reached. Free plan allows 5 rooms.",
-    status: 403,
-  },
-  {
-    pattern: /category[ _-]limit/i,
-    message: "Category limit reached. Free plan allows 10 categories.",
-    status: 403,
-  },
-  {
-    pattern: /staff[ _-]limit/i,
-    message: "Staff limit reached. Free plan allows 3 staff members.",
-    status: 403,
-  },
 ];
+
+/**
+ * The database words some refusals precisely ("You do not have permission to transfer stock",
+ * "Only owners can archive products"). Those already say what is wrong, so show them instead of
+ * a blanket "owner permissions" message that is wrong for permissions an owner can grant. Only
+ * the "do not have permission" wording is rewritten (to add who can grant it); "Only owners can
+ * ..." messages are left exactly as the database words them.
+ * Returns null when the error is not one of these specific refusals.
+ */
+export function specificPermissionMessage(raw: string): string | null {
+  const noPermission = /you do not have permission to ([^.\n]{3,80})/i.exec(
+    raw,
+  );
+  if (noPermission) {
+    return `You do not have permission to ${noPermission[1].trim()}. Ask the shop owner to allow it.`;
+  }
+  return null;
+}
 
 /**
  * Client-safe: translate a raw Supabase/Postgres error into a plain-English
@@ -143,21 +180,46 @@ export function friendlyError(
     return "This already exists. Please use a different name or SKU.";
   }
 
+  const specific = specificPermissionMessage(raw);
+  if (specific) return specific;
+
   // Walk the rest of the known patterns
   for (const { pattern, message } of KNOWN_PATTERNS) {
     if (pattern.test(raw)) return message;
   }
 
-  // Prevent leaking raw database schemas, table names or SQL fragments
-  if (
-    /relation\s+"?\w+"?|column\s+"?\w+"?|syntax error|syntax near|pg_|pgrst|violates|constraint|sqlstate|invalid input value for enum/i.test(
-      raw,
-    )
-  ) {
-    return fallback;
-  }
+  // Anything that looks technical never reaches a customer.
+  if (looksTechnical(raw)) return fallback;
 
   return raw.length > 150 ? fallback : raw;
+}
+
+/**
+ * Deny-list of text that must never be shown to a customer: database and
+ * schema details, runtime/JS errors, stack traces, URLs, hostnames, IP
+ * addresses, file paths, tokens and keys, and bare HTTP/server failure text.
+ * Messages we WRITE for customers (RPC `RAISE EXCEPTION` text, validation
+ * messages) are plain sentences and pass through.
+ */
+const TECHNICAL_PATTERNS: RegExp[] = [
+  // Database / PostgREST
+  /relation\s+"?\w+"?|column\s+"?\w+"?|syntax error|syntax near|\bpg_|pgrst|violates|constraint|sqlstate|invalid input (value for enum|syntax for type)|\bpostgres|row-level security|\bRLS\b|policy for (table|relation)/i,
+  // JavaScript runtime errors
+  /\b(TypeError|ReferenceError|SyntaxError|RangeError|AggregateError|AbortError)\b|undefined is not|cannot read propert|is not a function|is not defined|unexpected token|JSON\.parse|\bin JSON\b|\[object /i,
+  // Stack traces and file paths
+  /\n\s+at\s|\bat\s+\S+\s+\(|\.(ts|tsx|js|jsx|mjs|cjs):\d+|node_modules|[A-Za-z]:\\|\/(usr|var|home|src|app)\//i,
+  // Network / server failure text (not meant for customers)
+  /\b(ECONN\w+|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|name resolution|getaddrinfo|fetch failed|internal server error|bad gateway|service unavailable|gateway time-?out|upstream)\b/i,
+  // URLs, hostnames, IPs
+  /https?:\/\/|\b[a-z0-9-]+\.(supabase\.(co|in)|vercel\.app|upstash\.io|sentry\.io)\b|\b\d{1,3}(\.\d{1,3}){3}\b/i,
+  // Secrets and tokens
+  /\beyJ[A-Za-z0-9_-]{10,}|\b(sb|sk|pk)_[A-Za-z0-9_]{8,}|\b(api[_ -]?key|secret|bearer|service[_ -]?role|anon key)\b/i,
+  // Raw status lines such as "500 Internal..." or "HTTP 502"
+  /^\s*(HTTP\s*)?[45]\d\d\b/i,
+];
+
+export function looksTechnical(raw: string): boolean {
+  return TECHNICAL_PATTERNS.some((p) => p.test(raw));
 }
 
 export function sanitizeError(
@@ -175,6 +237,9 @@ export function sanitizeError(
 
   const raw = extractMessage(err);
   if (!raw) return { message: fallback, status: 500 };
+
+  const specific = specificPermissionMessage(raw);
+  if (specific) return { message: specific, status: 403 };
 
   for (const { pattern, message, status } of KNOWN_PATTERNS) {
     if (pattern.test(raw)) return { message, status };

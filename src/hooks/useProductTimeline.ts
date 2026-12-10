@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
 import { getDb } from "@/lib/db/instance";
+import { withoutOtherUsersPendingMovements } from "@/lib/db/foreignUnsynced";
 import { movementKeys, MovementContextOptions } from "./useInventoryMovements";
 
 function isNetworkFailure(err: unknown): boolean {
@@ -44,10 +45,13 @@ export function useProductMovementStats(
       } catch (err) {
         if (isNetworkFailure(err)) {
           const db = getDb();
-          const local = await db.inventory_movements
-            .where("product_id")
-            .equals(productId)
-            .toArray();
+          // Another user's unsynced offline movements are not part of this user's timeline.
+          const local = await withoutOtherUsersPendingMovements(
+            await db.inventory_movements
+              .where("product_id")
+              .equals(productId)
+              .toArray(),
+          );
           return local.map((m) => ({
             movement_type: m.movement_type,
             quantity: m.quantity,

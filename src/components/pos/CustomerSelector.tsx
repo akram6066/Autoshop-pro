@@ -4,6 +4,8 @@ import { useMemo } from "react";
 import { formatCurrency } from "@/lib/utils";
 import type { Customer } from "@/types/app";
 
+import { smartFilter, phoneFields } from "@/lib/search/smartSearch";
+
 export function CustomerSelector({
   customers,
   selectedCustomer,
@@ -26,14 +28,14 @@ export function CustomerSelector({
   error: boolean;
 }) {
   const results = useMemo(() => {
-    const q = search.toLowerCase().trim();
-    if (!q) return [];
-    return customers
-      .filter(
-        (c) =>
-          c.name.toLowerCase().includes(q) || (c.phone && c.phone.includes(q)),
-      )
-      .slice(0, 5);
+    if (!search.trim()) return [];
+    // Words in any order across name and phone; phone numbers match in any format.
+    return smartFilter(
+      customers,
+      search,
+      (c) => [c.name, ...phoneFields(c.phone)],
+      (c) => c.name,
+    ).slice(0, 5);
   }, [customers, search]);
 
   if (selectedCustomer) {

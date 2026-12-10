@@ -89,7 +89,7 @@ export default function SignupSuccessScreen({
             background:
               smtpFailed && !resent
                 ? "linear-gradient(90deg,#f59e0b,#d97706)"
-                : "linear-gradient(90deg,#2563eb,#4f46e5,#7c3aed)",
+                : "linear-gradient(90deg,#2752e8,#3b6ef5,#7c3aed)",
             margin: "0 0 0 0",
           }}
         />
@@ -120,7 +120,7 @@ export default function SignupSuccessScreen({
                   ? "0 0 0 8px rgba(134,239,172,0.18)"
                   : smtpFailed
                     ? "0 0 0 8px rgba(253,230,138,0.2)"
-                    : "0 0 0 8px rgba(99,102,241,0.1)",
+                    : "0 0 0 8px rgba(59,110,245,0.1)",
                 transition: "all 0.3s",
               }}
             >

@@ -5,13 +5,29 @@ import { Section } from "../_components/Section";
 import { ShopForm } from "../_components/ShopForm";
 import { DeleteShopSection } from "./_components/DeleteShopSection";
 import { MyShopsSection } from "../_components/MyShopsSection";
+import { NewShopPanel } from "./_components/NewShopPanel";
 
-export default async function ShopPage() {
+export default async function ShopPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ new?: string }>;
+}) {
+  const { new: isNew } = await searchParams;
   const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
+
+  // "Create new shop" from the shop switcher: show ONLY a blank form, never the current shop's
+  // details or its delete section.
+  if (isNew === "1") {
+    return (
+      <Section title="Create a new shop">
+        <NewShopPanel />
+      </Section>
+    );
+  }
 
   // Active shop is the one stored on the profile
   const { data: profile } = await supabase

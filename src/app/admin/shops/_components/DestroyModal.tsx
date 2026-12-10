@@ -1,17 +1,24 @@
+import { useState } from "react";
 import { ShopOverlay } from "./ShopOverlay";
 import { Spinner } from "./EditShopModal";
 
 export function DestroyModal({
   shopName,
   pending,
+  error,
   onDestroy,
   onClose,
 }: {
   shopName: string;
   pending: boolean;
-  onDestroy: () => void;
+  error?: string | null;
+  onDestroy: (confirmName: string, reason: string) => void;
   onClose: () => void;
 }) {
+  const [typed, setTyped] = useState("");
+  const [reason, setReason] = useState("");
+  const CONFIRM_LABEL = `Type the business name (${shopName}) to confirm`;
+  const ready = typed.trim() === shopName.trim() && reason.trim().length >= 5;
   return (
     <ShopOverlay onClose={onClose}>
       <div
@@ -114,6 +121,59 @@ export function DestroyModal({
           </p>
         </div>
 
+        <label
+          style={{
+            display: "block",
+            fontSize: "0.8125rem",
+            fontWeight: 600,
+            marginBottom: 6,
+          }}
+        >
+          {CONFIRM_LABEL}
+        </label>
+        <input
+          className="input"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          autoComplete="off"
+          style={{ marginBottom: 14 }}
+        />
+        <label
+          style={{
+            display: "block",
+            fontSize: "0.8125rem",
+            fontWeight: 600,
+            marginBottom: 6,
+          }}
+        >
+          Reason (kept in the audit trail)
+        </label>
+        <input
+          className="input"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          maxLength={300}
+          style={{ marginBottom: 18 }}
+        />
+
+        {error && (
+          <p
+            role="alert"
+            style={{
+              fontSize: "0.8125rem",
+              color: "#991b1b",
+              background: "#fef2f2",
+              border: "1px solid #fca5a5",
+              borderRadius: 10,
+              padding: "10px 14px",
+              margin: "0 0 18px",
+              lineHeight: 1.5,
+            }}
+          >
+            {error}
+          </p>
+        )}
+
         <div
           style={{
             height: 1,
@@ -131,8 +191,8 @@ export function DestroyModal({
           </button>
           <button
             className="btn btn-danger"
-            onClick={onDestroy}
-            disabled={pending}
+            onClick={() => onDestroy(typed, reason)}
+            disabled={pending || !ready}
           >
             {pending ? (
               <>

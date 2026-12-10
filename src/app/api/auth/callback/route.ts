@@ -102,9 +102,8 @@ export async function GET(request: NextRequest) {
   if (code) {
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
-      const pkceRedirectType = (
-        data as { redirectType?: string | null } | null
-      )?.redirectType;
+      const pkceRedirectType = (data as { redirectType?: string | null } | null)
+        ?.redirectType;
       if (isRecoveryCallback(type, requestedNext, pkceRedirectType)) {
         isRecovery = true;
       }

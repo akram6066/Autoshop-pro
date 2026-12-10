@@ -3,12 +3,15 @@
 import { useState } from "react";
 import Link from "next/link";
 import { formatCurrency } from "@/lib/utils";
+import { useCanSetPrices } from "@/hooks/useCanSetPrices";
 import type { Product } from "@/types/app";
 
 export interface DuplicateMatch {
   existingProduct: Product;
   enteredQuantity: number;
   enteredPrice: number;
+  /** Cost typed for this size (owners only); null/undefined = not entered. */
+  enteredCost?: number | null;
   size: string;
   sku: string;
 }
@@ -41,6 +44,7 @@ export function DuplicateProductModal({
   isSubmitting = false,
 }: DuplicateProductModalProps) {
   const [updatePrice, setUpdatePrice] = useState(true);
+  const canSetPrices = useCanSetPrices();
 
   if (!isOpen) return null;
 
@@ -168,23 +172,25 @@ export function DuplicateProductModal({
               </div>
 
               {/* Price comparison if different */}
-              {enteredPrice > 0 && enteredPrice !== existingProduct.price && (
-                <div className="pt-2 border-t border-[var(--color-border-subtle)]">
-                  <label className="flex items-center gap-2 cursor-pointer text-xs">
-                    <input
-                      type="checkbox"
-                      checked={updatePrice}
-                      onChange={(e) => setUpdatePrice(e.target.checked)}
-                      className="rounded border-gray-300 text-blue-600"
-                    />
-                    <span style={{ color: "var(--color-ink-secondary)" }}>
-                      Also update selling price from{" "}
-                      <strong>{formatCurrency(existingProduct.price)}</strong>{" "}
-                      to <strong>{formatCurrency(enteredPrice)}</strong>
-                    </span>
-                  </label>
-                </div>
-              )}
+              {canSetPrices &&
+                enteredPrice > 0 &&
+                enteredPrice !== existingProduct.price && (
+                  <div className="pt-2 border-t border-[var(--color-border-subtle)]">
+                    <label className="flex items-center gap-2 cursor-pointer text-xs">
+                      <input
+                        type="checkbox"
+                        checked={updatePrice}
+                        onChange={(e) => setUpdatePrice(e.target.checked)}
+                        className="rounded border-gray-300 text-blue-600"
+                      />
+                      <span style={{ color: "var(--color-ink-secondary)" }}>
+                        Also update selling price from{" "}
+                        <strong>{formatCurrency(existingProduct.price)}</strong>{" "}
+                        to <strong>{formatCurrency(enteredPrice)}</strong>
+                      </span>
+                    </label>
+                  </div>
+                )}
             </div>
 
             <div
@@ -221,7 +227,11 @@ export function DuplicateProductModal({
                 type="button"
                 className="btn btn-primary btn-sm w-full sm:w-auto"
                 disabled={isSubmitting || enteredQuantity <= 0}
-                onClick={() => onConfirmRestock?.({ updatePrice })}
+                onClick={() =>
+                  onConfirmRestock?.({
+                    updatePrice: canSetPrices && updatePrice,
+                  })
+                }
               >
                 {isSubmitting
                   ? "Restocking…"

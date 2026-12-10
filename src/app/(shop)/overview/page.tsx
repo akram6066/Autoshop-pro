@@ -3,12 +3,10 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import {
-  useAuthStore,
-  selectShops,
-  selectShopId,
-  selectShop,
-} from "@/stores/authStore";
+import { useAuthStore, selectShops, selectShopId } from "@/stores/authStore";
+import Link from "next/link";
+import { useSubscription } from "@/hooks/useSubscription";
+import { FREE_PLAN_LIMITS } from "@/lib/plans";
 import { ShopCard, type ShopKPIs } from "./_components/ShopCard";
 import { CombinedTotalsStrip } from "./_components/CombinedTotalsStrip";
 import type { ShopWithRole } from "@/types/app";
@@ -17,16 +15,13 @@ export default function OverviewPage() {
   const router = useRouter();
   const shops = useAuthStore(selectShops);
   const activeShopId = useAuthStore(selectShopId);
-  const shop = useAuthStore(selectShop);
   const switchShop = useAuthStore((s) => s.switchShop);
 
-  const plan =
-    shop?.plan === "pro" ||
-    shop?.plan === "ultra_pro" ||
-    shop?.plan === "free_forever"
-      ? "pro"
-      : "free";
-  const atShopLimit = plan === "free" && shops.length >= 1;
+  // The real cap comes from the user's plan (database), never from a plan name.
+  const { sub } = useSubscription();
+  const maxShops = sub?.plan.maxShops ?? FREE_PLAN_LIMITS.maxShops;
+  const ownedShops = shops.filter((s) => s.role === "owner").length;
+  const atShopLimit = ownedShops >= maxShops;
 
   const [kpisMap, setKpisMap] = useState<Record<string, ShopKPIs>>({});
   const [currentDate, setCurrentDate] = useState(() => new Date());
@@ -171,7 +166,8 @@ export default function OverviewPage() {
           All Shops
         </h1>
         <p className="text-sm" style={{ color: "var(--color-ink-tertiary)" }}>
-          {shops.length} shops · today&apos;s performance
+          {shops.length} {shops.length === 1 ? "shop" : "shops"} · today&apos;s
+          performance
         </p>
       </div>
 
@@ -201,9 +197,14 @@ export default function OverviewPage() {
 
       <div className="mt-8 text-center">
         {atShopLimit ? (
-          <button className="btn btn-secondary" disabled>
-            Upgrade to Pro to add more shops
-          </button>
+          <div>
+            <p className="mb-2 text-sm text-[var(--color-ink-secondary)]">
+              Your plan allows {maxShops} {maxShops === 1 ? "shop" : "shops"}.
+            </p>
+            <Link href="/billing" className="btn btn-secondary">
+              Upgrade your plan to add more shops
+            </Link>
+          </div>
         ) : (
           <a href="/setup?new=1" className="btn btn-secondary">
             <svg width="15" height="15" fill="none" viewBox="0 0 24 24">

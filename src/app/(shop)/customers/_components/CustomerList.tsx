@@ -8,6 +8,7 @@ interface Props {
   isError: boolean;
   search: string;
   onCollect: (customer: Customer) => void;
+  onDelete?: (customer: Customer) => void;
 }
 
 export function CustomerList({
@@ -16,6 +17,7 @@ export function CustomerList({
   isError,
   search,
   onCollect,
+  onDelete,
 }: Props) {
   if (isLoading) {
     return (
@@ -128,6 +130,30 @@ export function CustomerList({
                   </p>
                 )}
               </div>
+              {onDelete && (
+                <button
+                  type="button"
+                  onClick={() => onDelete(c)}
+                  title="Delete customer"
+                  className="p-1.5 rounded-md text-[var(--color-ink-tertiary)] hover:text-[var(--color-danger)] transition-colors active:scale-95"
+                  aria-label={`Delete ${c.name}`}
+                >
+                  <svg
+                    width="15"
+                    height="15"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                    />
+                  </svg>
+                </button>
+              )}
             </div>
           </div>
         ))}
@@ -217,6 +243,30 @@ export function CustomerList({
                     >
                       View
                     </Link>
+                    {onDelete && (
+                      <button
+                        type="button"
+                        onClick={() => onDelete(c)}
+                        title="Delete customer"
+                        className="p-1.5 rounded-lg text-[var(--color-ink-tertiary)] hover:text-[var(--color-danger)] hover:bg-[var(--color-danger-light,rgba(239,68,68,0.1))] transition-colors active:scale-95"
+                        aria-label={`Delete ${c.name}`}
+                      >
+                        <svg
+                          width="15"
+                          height="15"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth="2"
+                            d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                          />
+                        </svg>
+                      </button>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -227,5 +277,3 @@ export function CustomerList({
     </>
   );
 }
-
-

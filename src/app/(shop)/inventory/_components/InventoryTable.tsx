@@ -4,18 +4,16 @@ import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { formatCurrency } from "@/lib/utils";
 import { CATEGORY_LABELS } from "@/types/app";
-import type { Product, ProductVariant } from "@/types/app";
+import type { InventoryLocationRow } from "@/hooks/useInventoryLevels";
 import { StockBadge, VariantStockBadge } from "./StockBadges";
+import type { DeletingProductTarget } from "./DeleteProductModal";
+import type { RestockingProductTarget } from "./RestockModal";
 
 interface InventoryTableProps {
-  paginated: Product[];
-  variantsByProduct: Map<string, ProductVariant[]>;
-  roomMap?: Map<string, string>;
-  /** Stock held in the selected location per product; null when viewing all. */
-  locationQty: Map<string, number> | null;
+  rows: InventoryLocationRow[];
+  totalFilteredCount: number;
   page: number;
   totalPages: number;
-  filtered: Product[];
   PAGE_SIZE: number;
   selectedIds: Set<string>;
   isAllPageSelected: boolean;
@@ -23,12 +21,7 @@ interface InventoryTableProps {
   onToggleSelect: (productId: string) => void;
   onSelectAllPage: () => void;
   onSetPage: (p: number) => void;
-  onDeleteClick: (p: {
-    id: string;
-    name: string;
-    size?: string | null;
-    sku?: string | null;
-  }) => void;
+  onDeleteClick: (p: DeletingProductTarget) => void;
   onTransferClick: (p: {
     id: string;
     name: string;
@@ -36,25 +29,15 @@ interface InventoryTableProps {
     sku?: string | null;
     room_id: string | null;
   }) => void;
-  onRestockClick: (p: {
-    id: string;
-    name: string;
-    size?: string | null;
-    sku?: string | null;
-    currentQty: number;
-    room_id?: string | null;
-  }) => void;
-  onShowCustomer?: (product: Product) => void;
+  onRestockClick: (p: RestockingProductTarget) => void;
+  onShowCustomer?: (row: InventoryLocationRow) => void;
 }
 
 export function InventoryTable({
-  paginated,
-  variantsByProduct,
-  roomMap,
-  locationQty,
+  rows,
+  totalFilteredCount,
   page,
   totalPages,
-  filtered,
   PAGE_SIZE,
   selectedIds,
   isAllPageSelected,
@@ -104,18 +87,22 @@ export function InventoryTable({
           </tr>
         </thead>
         <tbody>
-          {paginated.map((product) => {
+          {rows.map((row) => {
+            const { product, hasVariants, roomVariants } = row;
             const isSelected = selectedIds.has(product.id);
-            const pVariants = variantsByProduct.get(product.id);
-            const hasVariants = !!pVariants?.length;
-            const totalQty = locationQty
-              ? (locationQty.get(product.id) ?? 0)
-              : hasVariants
-                ? pVariants!.reduce((s, v) => s + v.quantity, 0)
-                : product.quantity;
+            const isMultiRoom = row.sharedRoomCount > 1;
+            const variantPrices = hasVariants
+              ? roomVariants.map((v) => v.price)
+              : [];
+            const minVarPrice =
+              variantPrices.length > 0 ? Math.min(...variantPrices) : null;
+            const maxVarPrice =
+              variantPrices.length > 0 ? Math.max(...variantPrices) : null;
+
             return (
               <tr
-                key={product.id}
+                key={row.rowKey}
+                data-testid={`inventory-table-row-${row.rowKey}`}
                 style={{
                   background: isSelected
                     ? "var(--color-surface-selected, rgba(37, 99, 235, 0.06))"
@@ -129,7 +116,7 @@ export function InventoryTable({
                     onChange={() => onToggleSelect(product.id)}
                     className="cursor-pointer rounded border-gray-300 accent-blue-600"
                     style={{ width: 16, height: 16 }}
-                    aria-label={`Select ${product.name}`}
+                    aria-label={`Select ${product.name}${row.roomName ? ` (${row.roomName})` : ""}`}
                   />
                 </td>
                 <td>
@@ -148,12 +135,8 @@ export function InventoryTable({
                     color: "var(--color-ink-tertiary)",
                   }}
                 >
-                  {hasVariants ? (
+                  {product.sku || (
                     <span style={{ color: "var(--color-ink-ghost)" }}>—</span>
-                  ) : (
-                    product.sku || (
-                      <span style={{ color: "var(--color-ink-ghost)" }}>—</span>
-                    )
                   )}
                 </td>
                 <td
@@ -161,12 +144,23 @@ export function InventoryTable({
                     color: "var(--color-ink-secondary)",
                     fontSize: 13,
                   }}
+                  title={
+                    hasVariants && roomVariants.length > 0
+                      ? roomVariants
+                          .map((v) => `${v.size}: ${v.quantity}`)
+                          .join(" • ")
+                      : undefined
+                  }
                 >
                   {hasVariants ? (
-                    <span style={{ color: "var(--color-ink-tertiary)" }}>
-                      {pVariants!.length} size
-                      {pVariants!.length !== 1 ? "s" : ""}
-                    </span>
+                    roomVariants.length === 1 && isMultiRoom ? (
+                      <span>{roomVariants[0].size}</span>
+                    ) : (
+                      <span style={{ color: "var(--color-ink-tertiary)" }}>
+                        {roomVariants.length} size
+                        {roomVariants.length !== 1 ? "s" : ""}
+                      </span>
+                    )
                   ) : (
                     product.size || (
                       <span style={{ color: "var(--color-ink-ghost)" }}>—</span>
@@ -174,12 +168,57 @@ export function InventoryTable({
                   )}
                 </td>
                 <td
+                  data-testid={`inventory-table-location-${row.rowKey}`}
                   style={{
                     color: "var(--color-ink-secondary)",
                     fontSize: 13,
                   }}
                 >
-                  {(product.room_id && roomMap?.get(product.room_id)) || (
+                  {row.roomName ? (
+                    <span
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-medium"
+                      title={
+                        isMultiRoom
+                          ? `${row.roomName}: ${row.roomQty} in stock (${row.shopTotalQty} total across ${row.sharedRoomCount} locations)`
+                          : `${row.roomName}: ${row.roomQty} in stock`
+                      }
+                      style={{
+                        background: isMultiRoom
+                          ? "var(--color-badge-blue-bg)"
+                          : "var(--color-surface-2)",
+                        color: isMultiRoom
+                          ? "var(--color-badge-blue-text)"
+                          : "var(--color-ink-secondary)",
+                        border: isMultiRoom
+                          ? "1px solid var(--color-badge-blue-border)"
+                          : "1px solid var(--color-border-subtle)",
+                      }}
+                    >
+                      <svg
+                        width="11"
+                        height="11"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                        className="shrink-0"
+                        aria-hidden="true"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth="2"
+                          d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"
+                        />
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth="2"
+                          d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"
+                        />
+                      </svg>
+                      <span>{row.roomName}</span>
+                    </span>
+                  ) : (
                     <span style={{ color: "var(--color-ink-ghost)" }}>—</span>
                   )}
                 </td>
@@ -190,19 +229,40 @@ export function InventoryTable({
                 </td>
                 <td style={{ textAlign: "right", fontWeight: 500 }}>
                   {hasVariants ? (
-                    <span style={{ color: "var(--color-ink-ghost)" }}>—</span>
+                    minVarPrice !== null ? (
+                      minVarPrice === maxVarPrice ? (
+                        formatCurrency(minVarPrice)
+                      ) : (
+                        <span className="text-xs">
+                          from {formatCurrency(minVarPrice)}
+                        </span>
+                      )
+                    ) : (
+                      <span style={{ color: "var(--color-ink-ghost)" }}>—</span>
+                    )
                   ) : (
                     formatCurrency(product.price)
                   )}
                 </td>
-                <td style={{ textAlign: "right", fontWeight: 500 }}>
-                  {totalQty}
+                <td
+                  data-testid={`inventory-table-qty-${row.rowKey}`}
+                  style={{ textAlign: "right", fontWeight: 600 }}
+                  title={
+                    isMultiRoom
+                      ? `${row.roomQty} in ${row.roomName ?? "this location"} (${row.shopTotalQty} total across shop)`
+                      : undefined
+                  }
+                >
+                  {row.roomQty}
                 </td>
                 <td>
                   {hasVariants ? (
-                    <VariantStockBadge variants={pVariants!} />
+                    <VariantStockBadge variants={roomVariants} />
                   ) : (
-                    <StockBadge qty={totalQty} minStock={product.min_stock} />
+                    <StockBadge
+                      qty={row.roomQty}
+                      minStock={product.min_stock}
+                    />
                   )}
                 </td>
                 <td>
@@ -215,11 +275,15 @@ export function InventoryTable({
                           name: product.name,
                           size: product.size,
                           sku: product.sku,
-                          room_id: product.room_id,
+                          room_id: row.roomId ?? product.room_id,
                         })
                       }
                       className="btn btn-ghost btn-sm btn-icon"
-                      title="Transfer Stock"
+                      title={
+                        row.roomName
+                          ? `Transfer from ${row.roomName}`
+                          : "Transfer Stock"
+                      }
                     >
                       <svg
                         width="14"
@@ -244,12 +308,15 @@ export function InventoryTable({
                           name: product.name,
                           size: product.size,
                           sku: product.sku,
-                          currentQty: totalQty,
-                          room_id: product.room_id,
+                          currentQty: row.roomQty,
+                          room_id: row.roomId ?? product.room_id,
+                          roomName: row.roomName,
                         })
                       }
                       className="btn btn-ghost btn-sm btn-icon"
-                      title="Restock"
+                      title={
+                        row.roomName ? `Restock ${row.roomName}` : "Restock"
+                      }
                     >
                       <svg
                         width="14"
@@ -269,7 +336,7 @@ export function InventoryTable({
                     {onShowCustomer && (
                       <button
                         type="button"
-                        onClick={() => onShowCustomer(product)}
+                        onClick={() => onShowCustomer(row)}
                         className="btn btn-ghost btn-sm btn-icon"
                         title="Show Customer View"
                         aria-label="Show Customer View"
@@ -330,6 +397,10 @@ export function InventoryTable({
                           name: product.name,
                           size: product.size,
                           sku: product.sku,
+                          roomName: row.roomName,
+                          roomQty: row.roomQty,
+                          sharedRoomCount: row.sharedRoomCount,
+                          shopTotalQty: row.shopTotalQty,
                         })
                       }
                       className="btn btn-ghost btn-sm btn-icon"
@@ -369,8 +440,8 @@ export function InventoryTable({
             style={{ color: "var(--color-ink-tertiary)" }}
           >
             {page * PAGE_SIZE + 1}–
-            {Math.min((page + 1) * PAGE_SIZE, filtered.length)} of{" "}
-            {filtered.length}
+            {Math.min((page + 1) * PAGE_SIZE, totalFilteredCount)} of{" "}
+            {totalFilteredCount}
           </span>
           <div className="flex gap-2">
             <button

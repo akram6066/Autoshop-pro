@@ -129,9 +129,20 @@ describe("friendlyError & normalizeError", () => {
 
   it("maps product_limit_reached to clear user-facing message", () => {
     const msg = friendlyError(
-      "product_limit_reached: free plan allows 50 products per shop",
+      "product_limit_reached: your plan allows 300 products per shop",
     );
-    expect(msg).toBe("Product limit reached. Free plan allows 50 products.");
+    expect(msg).toBe(
+      "Product limit reached for your plan. Upgrade to add more products.",
+    );
+  });
+
+  it("maps sales_monthly_limit_reached to a clear user-facing message", () => {
+    const msg = friendlyError(
+      "sales_monthly_limit_reached: your plan allows 1500 sales per month",
+    );
+    expect(msg).toBe(
+      "Monthly sales limit reached for your plan. Upgrade to keep selling.",
+    );
   });
 
   it("maps products_room_id_fkey to clear location error message", () => {

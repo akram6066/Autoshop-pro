@@ -59,6 +59,15 @@ describe("Proxy Route Protection and Root Redirects", () => {
     expect(mockGetUser).not.toHaveBeenCalled();
   });
 
+  it("immediately redirects unauthenticated requests on /stock-alerts to /login", async () => {
+    const req = new NextRequest("https://autoshop.app/stock-alerts");
+    const res = await proxy(req);
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe("https://autoshop.app/login");
+    expect(mockGetUser).not.toHaveBeenCalled();
+  });
+
   it("redirects authenticated users on root (/) directly to /dashboard", async () => {
     mockGetUser.mockResolvedValueOnce({
       data: { user: { id: "user_123", email: "user@example.com" } },

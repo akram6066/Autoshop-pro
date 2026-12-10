@@ -1,6 +1,6 @@
 {
-  "name": "AutoShop Pro",
-  "short_name": "AutoShop",
+  "name": "Kazivida",
+  "short_name": "Kazivida",
   "description": "Offline-first automotive parts shop management",
   "start_url": "/",
   "display": "standalone",

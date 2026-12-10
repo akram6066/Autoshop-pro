@@ -74,11 +74,11 @@
   --color-skeleton-subtle: oklch(0% 0 0 / 3%);
 
   /* Badge — blue (Pro) */
-  --color-badge-blue-bg: #eff6ff;
-  --color-badge-blue-text: #1d4ed8;
-  --color-badge-blue-border: #bfdbfe;
+  --color-badge-blue-bg: #f0f4ff;
+  --color-badge-blue-text: #2752e8;
+  --color-badge-blue-border: #bacffe;
 
-  /* Badge — purple (Big Companies) */
+  /* Badge — purple (Business) */
   --color-badge-purple-bg: #f5f3ff;
   --color-badge-purple-text: #6d28d9;
   --color-badge-purple-border: #ddd6fe;
@@ -100,7 +100,7 @@
   --color-danger-dark: #b91c1c;
 
   /* Focus ring */
-  --color-focus-ring: oklch(62% 0.2 258 / 18%);
+  --color-focus-ring: oklch(58.2% 0.21 265 / 20%);
 
   /* Badge — neutral (Free/trial) */
   --color-badge-neutral-bg: oklch(95.5% 0.004 250);
@@ -140,13 +140,13 @@
   --color-ink-tertiary: oklch(50% 0.008 250);
   --color-ink-ghost: oklch(34% 0.006 250);
 
-  /* Brand — vivid electric blue-teal for dark backgrounds */
-  --color-brand-50: oklch(20% 0.055 262);
-  --color-brand-100: oklch(26% 0.075 262);
-  --color-brand-400: oklch(72% 0.21 254);
-  --color-brand-500: oklch(67% 0.225 254);
-  --color-brand-600: oklch(74% 0.205 254);
-  --color-brand-700: oklch(82% 0.17 254);
+  /* Brand — Kazivida #3B6EF5 palette adapted for dark backgrounds */
+  --color-brand-50: oklch(20% 0.055 265);
+  --color-brand-100: oklch(26% 0.075 265);
+  --color-brand-400: #7fa0ff;
+  --color-brand-500: #3b6ef5;
+  --color-brand-600: #4f7bf7;
+  --color-brand-700: #93b0ff;
 
   /* Semantic status — lighter shades for dark backgrounds */
   --color-success: #4ade80;
@@ -173,12 +173,12 @@
   --color-danger-dark: #ef4444;
 
   /* Focus ring */
-  --color-focus-ring: oklch(67% 0.225 254 / 24%);
+  --color-focus-ring: oklch(58.2% 0.21 265 / 28%);
 
   /* Badge — blue */
-  --color-badge-blue-bg: oklch(22% 0.06 262);
-  --color-badge-blue-text: oklch(76% 0.18 254);
-  --color-badge-blue-border: oklch(32% 0.09 262);
+  --color-badge-blue-bg: oklch(22% 0.06 265);
+  --color-badge-blue-text: #7fa0ff;
+  --color-badge-blue-border: oklch(32% 0.09 265);
 
   /* Badge — purple */
   --color-badge-purple-bg: oklch(22% 0.06 292);

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { isUnlimited } from "@/lib/subscription/pricing";
 
 export interface LimitItem {
   label: string;
@@ -7,7 +8,7 @@ export interface LimitItem {
 }
 
 function severity(item: LimitItem): "full" | "warn" | "ok" {
-  if (item.max >= 999999) return "ok";
+  if (isUnlimited(item.max)) return "ok";
   if (item.current >= item.max) return "full";
   if (item.current / item.max >= 0.8) return "warn";
   return "ok";
@@ -111,6 +112,6 @@ export function LimitWarningBanner({ items, upgradeHref = "/billing" }: Props) {
 }
 
 export function usagePct(current: number, max: number): number {
-  if (max >= 999999) return 0;
+  if (isUnlimited(max)) return 0;
   return Math.min(100, Math.round((current / max) * 100));
 }

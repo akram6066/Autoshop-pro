@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
+import { useAuthStore } from "@/stores/authStore";
 import type { TeamMember } from "@/types/app";
 
 export const teamKeys = {
@@ -59,37 +60,15 @@ export function useAddStaff() {
   };
 }
 
-export function useResetStaffPassword() {
-  return async (
-    shopId: string,
-    userId: string,
-    newPassword: string,
-  ): Promise<void> => {
-    const res = await fetch("/api/admin/reset-staff-password", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        shop_id: shopId,
-        user_id: userId,
-        new_password: newPassword,
-      }),
-      signal: AbortSignal.timeout(12000),
-    }).catch(() => {
-      throw new Error(
-        "Request timed out. Check your connection and try again.",
-      );
-    });
-
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Failed to reset password");
-  };
-}
-
-export function useDeleteStaff() {
+/**
+ * Remove a staff member from this shop only. Their account, other shops and
+ * history are not affected (enforced by remove_staff_member in the database).
+ */
+export function useRemoveStaffFromShop() {
   const qc = useQueryClient();
 
   return async (shopId: string, userId: string): Promise<void> => {
-    const res = await fetch("/api/admin/delete-staff", {
+    const res = await fetch("/api/shop/members/remove", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ shop_id: shopId, user_id: userId }),
@@ -100,9 +79,9 @@ export function useDeleteStaff() {
       );
     });
 
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok)
-      throw new Error(data.error || "Failed to delete staff account");
+      throw new Error(data.error || "Failed to remove member from this shop");
 
     qc.invalidateQueries({ queryKey: teamKeys.all(shopId) });
   };
@@ -112,9 +91,12 @@ export function useDeleteStaff() {
 
 export function useInvites() {
   const supabase = createClient();
+  // The invitations are the SIGNED-IN USER'S (matched on their e-mail), so the key carries the
+  // user. Prefix invalidation of ["shop-invites"] still matches.
+  const userId = useAuthStore((s) => s.userId);
 
   return useQuery({
-    queryKey: ["shop-invites"],
+    queryKey: ["shop-invites", userId ?? "unknown-user"],
     queryFn: async () => {
       const {
         data: { user },
@@ -125,6 +107,9 @@ export function useInvites() {
         .from("shop_invites")
         .select("*, shop:shops(name)")
         .eq("status", "pending")
+        // Expired invitations are hidden by the database (RLS policy
+        // "users can view own invites" requires expires_at > now(), migration
+        // 20261126133000), so no device clock is involved here.
         .eq("email", user.email);
       if (error) throw error;
       return data;

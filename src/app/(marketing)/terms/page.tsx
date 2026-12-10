@@ -5,7 +5,14 @@ import { TermsContent } from "./_components/TermsContent";
 
 export const metadata: Metadata = {
   title: "Terms of Service",
-  description: "The terms and conditions that govern your use of AutoShop Pro.",
+  description: "The terms and conditions that govern your use of Kazivida.",
+  alternates: {
+    canonical: "/terms",
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
 };
 
 const EFFECTIVE_DATE = "21 May 2026";

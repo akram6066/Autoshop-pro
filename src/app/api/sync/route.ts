@@ -1,14 +1,18 @@
+/**
+ * POST /api/sync — replays the client's offline queue, in order.
+ *
+ * This file handles the HTTP side (auth, rate limit, size and schema checks,
+ * shop membership). Running one command lives in _lib/runSyncCommand.ts and
+ * the per-command Supabase calls in _lib/commandHandlers.ts.
+ */
 import { NextRequest, NextResponse } from "next/server";
 import { enforceRateLimit } from "@/lib/api/rate-limit";
-import { logRequest, logger } from "@/lib/api/logger";
+import { logRequest } from "@/lib/api/logger";
 import { syncPayloadSchema } from "@/lib/validations/api";
-import {
-  toTransferRpcArgs,
-  transferStockPayloadSchema,
-} from "@/lib/validations/transfers";
 import { withAuth } from "@/lib/api/with-auth";
-import { friendlyError } from "@/lib/api/errors";
-import type { Json, Database } from "@/types/database";
+import { runSyncCommand, type SyncCommandResult } from "./_lib/runSyncCommand";
+import { legacyOwnerStatus, logLegacyOwnerTraffic } from "./_lib/legacyOwner";
+import { runRecoveryCommand } from "./_lib/recovery";
 
 export const POST = withAuth(
   async (request: NextRequest, { user, supabase }) => {
@@ -47,7 +51,7 @@ export const POST = withAuth(
 
     const { shop_id, commands } = result.data;
 
-    const { data: membership } = await supabase
+    const { data: membership, error: membershipError } = await supabase
       .from("shop_members")
       .select("role")
       .eq("shop_id", shop_id)
@@ -55,137 +59,66 @@ export const POST = withAuth(
       .single();
 
     if (!membership) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-
-    const RPC_TIMEOUT_MS = 10_000;
-
-    async function runCommand(
-      cmd: (typeof commands)[number],
-    ): Promise<{ id: string; success: boolean; error?: string }> {
-      const p = cmd.payload;
-      let error: string | null = null;
-
-      // supabase.rpc() returns a PromiseLike (thenable), not a true Promise.
-      // Promise.resolve() converts it to a real Promise before racing.
-      const withTimeout = <T>(thenable: PromiseLike<T>): Promise<T> =>
-        Promise.race([
-          Promise.resolve(thenable),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error("RPC timeout")), RPC_TIMEOUT_MS),
-          ),
-        ]);
-
-      try {
-        if (cmd.command === "RECORD_SALE") {
-          const { error: rpcError } = await withTimeout(
-            supabase.rpc("record_sale", {
-              p_sale: p.sale as Json,
-              p_items: p.items as Json,
-            }),
-          );
-          if (rpcError)
-            error = friendlyError(rpcError, "Sale could not be recorded");
-        } else if (cmd.command === "RECORD_CUSTOMER_PAYMENT") {
-          const { error: rpcError } = await withTimeout(
-            supabase.rpc("record_customer_payment", {
-              p_payment: p.payment as Json,
-            }),
-          );
-          if (rpcError)
-            error = friendlyError(rpcError, "Payment could not be recorded");
-        } else if (cmd.command === "RECORD_STOCK_MOVEMENT") {
-          const { error: rpcError } = await withTimeout(
-            supabase.rpc("record_stock_movement", {
-              p_movement: p.movement as Json,
-            }),
-          );
-          if (rpcError)
-            error = friendlyError(
-              rpcError,
-              "Stock movement could not be recorded",
-            );
-        } else if (cmd.command === "RECORD_INVENTORY_MOVEMENT") {
-          const rawMovement = (p.movement || {}) as Record<string, unknown>;
-          const movementWithKey = {
-            ...rawMovement,
-            idempotency_key:
-              rawMovement.idempotency_key || p.idempotency_key || cmd.id,
-          };
-          const { error: rpcError } = await withTimeout(
-            supabase.rpc("record_inventory_movement", {
-              p_movement: movementWithKey as unknown as Json,
-            }),
-          );
-          if (rpcError)
-            error = friendlyError(
-              rpcError,
-              "Inventory movement could not be recorded",
-            );
-        } else if (cmd.command === "MANAGE_PRODUCT") {
-          const { error: rpcError } = await withTimeout(
-            supabase.rpc("manage_product", {
-              p_op: p.op as string,
-              p_product: p.product as Json,
-            }),
-          );
-          if (rpcError)
-            error = friendlyError(rpcError, "Product operation failed");
-        } else if (cmd.command === "MANAGE_CUSTOMER") {
-          const { error: rpcError } = await withTimeout(
-            supabase.rpc("manage_customer", {
-              p_op: p.op as string,
-              p_customer: p.customer as Json,
-            }),
-          );
-          if (rpcError)
-            error = friendlyError(rpcError, "Customer operation failed");
-        } else if (cmd.command === "CREATE_VARIANTS") {
-          type VariantInsert =
-            Database["public"]["Tables"]["product_variants"]["Insert"];
-          const variants = p.variants as unknown as VariantInsert[];
-          const { error: insertError } = await withTimeout(
-            supabase
-              .from("product_variants")
-              .upsert(variants, { onConflict: "id" }),
-          );
-          if (insertError)
-            error = friendlyError(insertError, "Variants could not be saved");
-        } else if (cmd.command === "TRANSFER_STOCK") {
-          const parsed = transferStockPayloadSchema.safeParse(p);
-          if (!parsed.success) {
-            error = "Transfer payload is invalid";
-          } else {
-            const { error: rpcError } = await withTimeout(
-              supabase.rpc(
-                "transfer_stock",
-                toTransferRpcArgs(parsed.data.transfer),
-              ),
-            );
-            if (rpcError)
-              error = friendlyError(rpcError, "Stock transfer failed");
-          }
-        } else {
-          error = `Unknown command: ${cmd.command}`;
-        }
-      } catch (err) {
-        error = friendlyError(err, "Internal server error");
-        logger.error("Sync command failed", err, {
-          command: cmd.command,
-          shop_id,
-        });
+      // .single() reports "no row" as PGRST116. Any OTHER error means the
+      // lookup itself failed: temporary, so the client keeps the entries
+      // pending instead of failing them.
+      if (membershipError && membershipError.code !== "PGRST116") {
+        return NextResponse.json(
+          { error: "Could not verify shop membership. Will retry." },
+          { status: 503 },
+        );
       }
-
-      return { id: cmd.id, success: !error, error: error ?? undefined };
+      // Confirmed: the caller is not (or no longer) a member of this shop.
+      // A permanent condition, tagged so the client marks the entries failed
+      // instead of retrying forever (a bare 403 stays temporary).
+      return NextResponse.json(
+        {
+          error: "You are no longer a member of this shop.",
+          code: "not_a_member",
+        },
+        { status: 403 },
+      );
     }
 
     // Run commands strictly in order — a RECORD_SALE that sells a product
     // created offline in the same batch must not race with MANAGE_PRODUCT.
     // If one command fails, we continue (the client handles individual failures)
     // so a bad sale doesn't block a product update queued after it.
-    const results: Array<{ id: string; success: boolean; error?: string }> = [];
+    // TEMPORARY legacy-client window (./_lib/legacyOwner.ts): off unless
+    // SYNC_LEGACY_OWNER_UNTIL names a near-future date. One aggregate log
+    // line per request tells you when old clients are gone.
+    const legacy = legacyOwnerStatus();
+    logLegacyOwnerTraffic({
+      status: legacy,
+      missingOwner: commands.filter((c) => !c.owner_user_id).length,
+      total: commands.length,
+      shopId: shop_id,
+      userId: user.id,
+    });
+
+    const results: SyncCommandResult[] = [];
     for (const cmd of commands) {
-      results.push(await runCommand(cmd));
+      if (cmd.recovery) {
+        // Owner-reviewed recovery of a quarantined operation: its own checks
+        // (owner role from the membership row above, allow-list, audit first).
+        results.push(
+          await runRecoveryCommand(cmd, {
+            user,
+            supabase,
+            shopId: shop_id,
+            role: membership.role,
+          }),
+        );
+        continue;
+      }
+      results.push(
+        await runSyncCommand(cmd, {
+          user,
+          supabase,
+          shopId: shop_id,
+          acceptLegacyOwner: legacy.active,
+        }),
+      );
     }
 
     if (commands.some((c) => c.command === "RECORD_SALE")) {

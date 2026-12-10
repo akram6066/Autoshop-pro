@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pgUuid } from "./uuid";
 
 /** Maximum length of the free-text reason; mirrors the DB CHECK constraint. */
 export const TRANSFER_REASON_MAX_LENGTH = 500;
@@ -12,12 +13,12 @@ export const TRANSFER_REASON_MAX_LENGTH = 500;
  * Different shop => shop→shop transfer.
  */
 export const transferStockSchema = z.object({
-  transferId: z.string().uuid(),
-  sourceProductId: z.string().uuid(),
-  variantId: z.string().uuid().nullish(),
-  fromRoomId: z.string().uuid().nullish(),
-  destShopId: z.string().uuid(),
-  destRoomId: z.string().uuid(),
+  transferId: pgUuid(),
+  sourceProductId: pgUuid(),
+  variantId: pgUuid().nullish(),
+  fromRoomId: pgUuid().nullish(),
+  destShopId: pgUuid(),
+  destRoomId: pgUuid(),
   quantity: z
     .number()
     .int("Quantity must be a whole number")
@@ -43,11 +44,14 @@ export const transferStockPayloadSchema = z.object({
 /** What `preview_stock_transfer` returns, validated instead of cast. */
 export const transferPreviewSchema = z.object({
   available: z.number().int().nonnegative(),
+  dest_available: z.number().int().nonnegative().optional().default(0),
   same_shop: z.boolean(),
   same_location: z.boolean(),
   dest_product_exists: z.boolean(),
   dest_variant_exists: z.boolean(),
   dest_structure_conflict: z.boolean(),
+  dest_room_sku_exists: z.boolean().optional().default(false),
+  dest_room_sku_product_name: z.string().nullable().optional().default(null),
 });
 
 export type TransferPreview = z.infer<typeof transferPreviewSchema>;
@@ -65,4 +69,61 @@ export function toTransferRpcArgs(input: TransferStockInput) {
     p_reason: input.reason ?? null,
     p_transfer_date: input.transferDate ?? null,
   };
+}
+
+/** Formats a Date as local `YYYY-MM-DDTHH:mm` for `<input type="datetime-local" />`. */
+export function toLocalDateTimeInputValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * Resolves the ISO timestamp sent as `transferDate`:
+ * - Unedited modal field => exact `now.toISOString()` at submission time.
+ * - Edited `datetime-local` field => parsed in local time (`YYYY-MM-DDTHH:mm`),
+ *   nudging exact `00:00:00.000Z` by 1ms so intentional edits are never
+ *   confused with legacy date-only `00:00:00.000Z` rows.
+ */
+export function resolveTransferTimestamp(
+  inputValue: string,
+  isEdited: boolean,
+  now: Date = new Date(),
+): string {
+  if (!isEdited) {
+    return now.toISOString();
+  }
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(
+    inputValue.trim(),
+  );
+  let resolved: Date;
+  if (match) {
+    const [, y, mo, d, h, mi, s] = match;
+    resolved = new Date(
+      Number(y),
+      Number(mo) - 1,
+      Number(d),
+      Number(h),
+      Number(mi),
+      s ? Number(s) : 0,
+      0,
+    );
+  } else {
+    resolved = new Date(inputValue);
+  }
+
+  if (Number.isNaN(resolved.getTime())) {
+    return now.toISOString();
+  }
+
+  if (
+    resolved.getUTCHours() === 0 &&
+    resolved.getUTCMinutes() === 0 &&
+    resolved.getUTCSeconds() === 0 &&
+    resolved.getUTCMilliseconds() === 0
+  ) {
+    resolved = new Date(resolved.getTime() + 1);
+  }
+
+  return resolved.toISOString();
 }

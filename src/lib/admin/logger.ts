@@ -1,3 +1,4 @@
+import "server-only";
 import { adminDb } from "./db";
 import type { ErrorCategory } from "./classify-error";
 

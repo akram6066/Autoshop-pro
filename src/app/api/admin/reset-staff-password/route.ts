@@ -1,114 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
-import { enforceRateLimit } from "@/lib/api/rate-limit";
-import { sanitizeError } from "@/lib/api/errors";
-import { logRequest } from "@/lib/api/logger";
-import { resetStaffPasswordSchema } from "@/lib/validations/api";
 import { withAuth } from "@/lib/api/with-auth";
-import { adminDb } from "@/lib/admin/db";
 
-export const POST = withAuth(
-  async (request: NextRequest, { user, supabase }) => {
-    try {
-      const adminClient = adminDb();
-      logRequest(request, user.id);
-
-      const limited = await enforceRateLimit(
-        request,
-        { name: "reset-staff-password", limit: 10, windowSec: 3600 },
-        user.id,
-      );
-      if (limited) return limited;
-
-      const body = await request.json().catch(() => null);
-      const result = resetStaffPasswordSchema.safeParse(body);
-      if (!result.success) {
-        return NextResponse.json(
-          { error: result.error.issues[0].message },
-          { status: 400 },
-        );
-      }
-      const input = result.data;
-
-      const { data: membership, error: memberError } = await supabase
-        .from("shop_members")
-        .select("role")
-        .eq("shop_id", input.shop_id)
-        .eq("user_id", user.id)
-        .single();
-
-      if (memberError || !membership || membership.role !== "owner") {
-        return NextResponse.json(
-          { error: "Only shop owners can reset staff passwords" },
-          { status: 403 },
-        );
-      }
-
-      const { data: targetMembership, error: targetError } = await supabase
-        .from("shop_members")
-        .select("role")
-        .eq("shop_id", input.shop_id)
-        .eq("user_id", input.user_id)
-        .single();
-
-      if (targetError || !targetMembership) {
-        return NextResponse.json(
-          { error: "The specified user is not a member of this shop" },
-          { status: 404 },
-        );
-      }
-
-      if (targetMembership.role === "owner" && input.user_id !== user.id) {
-        return NextResponse.json(
-          { error: "You cannot reset another owner's password" },
-          { status: 403 },
-        );
-      }
-
-      const updateResult = await Promise.race([
-        adminClient.auth.admin.updateUserById(input.user_id, {
-          password: input.new_password,
-        }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("update_timeout")), 8000),
-        ),
-      ]).catch((err: unknown) => {
-        if (err instanceof Error && err.message === "update_timeout") {
-          return { error: { message: "update_timeout" } };
-        }
-        return { error: { message: String(err) } };
-      });
-
-      if (updateResult.error) {
-        if (
-          "message" in updateResult.error &&
-          updateResult.error.message === "update_timeout"
-        ) {
-          console.error(
-            "[reset-staff-password] auth.admin.updateUserById timed out",
-          );
-          return NextResponse.json(
-            { error: "Supabase took too long to respond. Try again." },
-            { status: 504 },
-          );
-        }
-        const { message, status } = sanitizeError(updateResult.error, {
-          log: (e) =>
-            console.error(
-              "[reset-staff-password] auth.admin.updateUserById:",
-              e,
-            ),
-          fallback: "Failed to reset password",
-        });
-        return NextResponse.json({ error: message }, { status });
-      }
-
-      return NextResponse.json({ ok: true });
-    } catch (err) {
-      const { message, status } = sanitizeError(err, {
-        log: (e) =>
-          console.error("[reset-staff-password] unexpected error:", e),
-      });
-      return NextResponse.json({ error: message }, { status });
-    }
-  },
-);
+/**
+ * RETIRED: shop owners can no longer set another user's global password.
+ *
+ * A staff member may also own or work in other shops, so a shop-level owner
+ * must never control their account. Password administration is left to the
+ * user ("Forgot password") and to platform admins via the Supabase dashboard.
+ *
+ * This handler never calls Supabase Auth admin APIs and performs no writes.
+ */
+export const POST = withAuth(async (_request: NextRequest) => {
+  return NextResponse.json(
+    {
+      error:
+        "Shop owners can no longer reset staff passwords. Ask the staff member to use “Forgot password” on the sign-in page.",
+    },
+    { status: 410 },
+  );
+});

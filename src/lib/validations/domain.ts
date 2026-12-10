@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { sanitizeText } from "@/lib/sanitize";
+import { pgUuid } from "./uuid";
 
 // ─── Primitives ───────────────────────────────────────────────────────────────
 
@@ -48,9 +49,24 @@ export const productSchema = z.object({
   price: safeMoney,
 });
 
+/** Same rule as the database (shops_phone_format): optional leading +, optional opening bracket, then 6-19 digits/spaces/dashes/brackets. */
+export const PHONE_PATTERN = /^\+?\(?[0-9][0-9 ()-]{5,19}$/;
+
+/** Optional phone: blank becomes null; anything else must look like a phone number. */
+export const optPhone = z
+  .string()
+  .trim()
+  .transform((v) => v || null)
+  .refine((v) => v === null || PHONE_PATTERN.test(v), {
+    message: "Enter a valid phone number, for example +254 799 964 428",
+  })
+  .nullish()
+  .transform((v) => v ?? null);
+
 export const shopSchema = z.object({
   name: reqStr(200, "Shop name"),
   address: optStr(500, "Address"),
+  phone: optPhone,
 });
 
 export const profileSchema = z.object({
@@ -108,6 +124,32 @@ export const paymentSchema = z.object({
   note: optStr(500, "Note"),
 });
 
+export const customerReturnSchema = z.object({
+  product_id: pgUuid("Invalid product ID"),
+  variant_id: pgUuid()
+    .nullish()
+    .transform((v) => v ?? null),
+  room_id: pgUuid()
+    .nullish()
+    .transform((v) => v ?? null),
+  quantity: z
+    .number()
+    .int("Must be a whole number")
+    .positive("Return quantity must be greater than 0")
+    .max(100_000, "Quantity is too large"),
+  unit_price: safeMoney,
+  refund_amount: safeMoney.optional(),
+  refund_method: z.enum(["credit", "cash", "mpesa", "other"]).default("credit"),
+  reason: optStr(500, "Reason"),
+  // Refunds must reference the sale line being returned (enforced server-side
+  // by process_customer_return since 20261107200000).
+  sale_id: pgUuid("Select the sale being returned"),
+  sale_item_id: pgUuid("Select the item being returned"),
+  customer_id: pgUuid()
+    .nullish()
+    .transform((v) => v ?? null),
+});
+
 // ─── Inferred types ───────────────────────────────────────────────────────────
 
 export type ProductInput = z.infer<typeof productSchema>;
@@ -118,6 +160,7 @@ export type VariantInput = z.infer<typeof variantSchema>;
 export type CategoryInput = z.infer<typeof categorySchema>;
 export type RoomInput = z.infer<typeof roomSchema>;
 export type PaymentInput = z.infer<typeof paymentSchema>;
+export type CustomerReturnSchemaInput = z.infer<typeof customerReturnSchema>;
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
 

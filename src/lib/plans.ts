@@ -49,7 +49,7 @@ const PLAN_STATIC: Record<
   },
   ultra_pro: {
     description: "For multi-branch operations and growing shop chains.",
-    cta: "Get Big Companies",
+    cta: "Get Business",
     ctaHref: "/signup?plan=ultra_pro",
   },
 };
@@ -73,28 +73,20 @@ export async function fetchPlans(): Promise<DbPlan[]> {
   }
 }
 
-function isUnlimited(n: number): boolean {
-  return n >= 999999;
-}
-
 function shopsLabel(n: number): string {
-  if (isUnlimited(n)) return "Unlimited shops";
   if (n === 1) return "1 shop";
   return `Up to ${n} shops`;
 }
 
 function productsLabel(n: number): string {
-  if (isUnlimited(n)) return "Unlimited products";
   return `Up to ${n.toLocaleString()} products/shop`;
 }
 
 function salesLabel(n: number): string {
-  if (isUnlimited(n)) return "Unlimited sales";
   return `${n.toLocaleString()} sales/month`;
 }
 
 function staffLabel(n: number): string {
-  if (isUnlimited(n)) return "Unlimited staff accounts";
   return `${n} staff account${n !== 1 ? "s" : ""}`;
 }
 
@@ -134,80 +126,78 @@ export function dbPlanToLanding(plan: DbPlan): PricingPlan {
   };
 }
 
-export const FALLBACK_PLANS: PricingPlan[] = [
+/**
+ * Plans that carry no paid features. Anything else (pro, ultra_pro, free_forever and
+ * any plan added later, such as Enterprise) counts as paid, so a new paid plan is
+ * never silently locked out of Reports or the Activity log.
+ */
+export const FREE_PLAN_NAMES = ["free", "trial"] as const;
+
+export function isFreePlanName(name: string): boolean {
+  return (FREE_PLAN_NAMES as readonly string[]).includes(name);
+}
+
+/**
+ * Plans a user may pick for themselves (the admin-only "free_forever" is excluded).
+ * The single list used by the landing page and the choose-plan flow.
+ */
+export const SELF_SERVICE_PLANS = ["trial", "pro", "ultra_pro"] as const;
+
+/**
+ * Used ONLY when subscription_plans cannot be read (database outage): the plan
+ * cards and the Free-plan fallbacks below are built from this one table, never
+ * from copied labels. It must equal the live plan rows; tests/db/planLimits.db.test.ts
+ * fails if it drifts from the migrations, so update both together.
+ */
+export const FALLBACK_DB_PLANS: DbPlan[] = [
   {
-    id: "trial",
-    name: "Free",
-    monthlyPrice: 0,
-    currency: "KES",
-    description: "Free forever. No credit card required.",
-    highlighted: false,
-    freeTrial: false,
-    annualDiscountPct: 0,
-    cta: "Get started free",
-    ctaHref: "/signup",
-    features: [
-      { label: "1 shop", included: true },
-      { label: "Up to 50 products/shop", included: true },
-      { label: "100 sales/month", included: true },
-      { label: "Offline POS", included: true },
-      { label: "2 staff accounts", included: true },
-      { label: "Reports & analytics", included: false },
-      { label: "Activity log", included: false },
-      { label: "Customer debt tracking", included: false },
-      { label: "Pay via M-Pesa", included: false },
-      { label: "Priority WhatsApp support", included: false },
-    ],
+    id: "fallback-trial",
+    name: "trial",
+    display_name: "Free",
+    price_kes: 0,
+    annual_discount_pct: 0,
+    trial_days: 0,
+    max_shops: 1,
+    max_products_per_shop: 50,
+    max_staff_per_shop: 2,
+    max_sales_per_month: 100,
   },
   {
-    id: "pro",
-    name: "Pro",
-    monthlyPrice: 1000,
-    currency: "KES",
-    description: "Everything you need to run and grow your shop.",
-    highlighted: true,
-    freeTrial: true,
-    annualDiscountPct: 20,
-    cta: "Get Pro",
-    ctaHref: "/signup?plan=pro",
-    features: [
-      { label: "Up to 3 shops", included: true },
-      { label: "Up to 500 products/shop", included: true },
-      { label: "Unlimited sales", included: true },
-      { label: "Offline POS", included: true },
-      { label: "10 staff accounts", included: true },
-      { label: "Reports & analytics", included: true },
-      { label: "Activity log", included: true },
-      { label: "Customer debt tracking", included: true },
-      { label: "Pay via M-Pesa", included: true },
-      { label: "Priority WhatsApp support", included: false },
-    ],
+    id: "fallback-pro",
+    name: "pro",
+    display_name: "Pro",
+    price_kes: 1000,
+    annual_discount_pct: 20,
+    trial_days: 0,
+    max_shops: 2,
+    max_products_per_shop: 300,
+    max_staff_per_shop: 5,
+    max_sales_per_month: 1500,
   },
   {
-    id: "ultra_pro",
-    name: "Big Companies",
-    monthlyPrice: 2500,
-    currency: "KES",
-    description: "For multi-branch operations and growing shop chains.",
-    highlighted: false,
-    freeTrial: false,
-    annualDiscountPct: 20,
-    cta: "Get Big Companies",
-    ctaHref: "/signup?plan=ultra_pro",
-    features: [
-      { label: "Unlimited shops", included: true },
-      { label: "Unlimited products", included: true },
-      { label: "Unlimited sales", included: true },
-      { label: "Offline POS", included: true },
-      { label: "Unlimited staff accounts", included: true },
-      { label: "Reports & analytics", included: true },
-      { label: "Activity log", included: true },
-      { label: "Customer debt tracking", included: true },
-      { label: "Pay via M-Pesa", included: true },
-      { label: "Priority WhatsApp support", included: true },
-    ],
+    id: "fallback-ultra",
+    name: "ultra_pro",
+    display_name: "Business",
+    price_kes: 2500,
+    annual_discount_pct: 20,
+    trial_days: 0,
+    max_shops: 10,
+    max_products_per_shop: 2000,
+    max_staff_per_shop: 20,
+    max_sales_per_month: 10000,
   },
 ];
+
+export const FALLBACK_PLANS: PricingPlan[] =
+  FALLBACK_DB_PLANS.map(dbPlanToLanding);
+
+/** Free-plan limits to assume when a subscription cannot be read (derived, not retyped). */
+export const FREE_PLAN_LIMITS = {
+  maxShops: FALLBACK_DB_PLANS[0].max_shops,
+  maxProductsPerShop: FALLBACK_DB_PLANS[0].max_products_per_shop,
+  maxStaffPerShop: FALLBACK_DB_PLANS[0].max_staff_per_shop,
+  maxSalesPerMonth: FALLBACK_DB_PLANS[0].max_sales_per_month,
+} as const;
 
 export function dbPlanToBilling(plan: DbPlan): BillingPlan {
   const meta = PLAN_STATIC[plan.name];

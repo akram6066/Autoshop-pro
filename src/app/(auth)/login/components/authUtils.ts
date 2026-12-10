@@ -70,3 +70,32 @@ export function friendlyAuthError(message: string): string {
 
   return message;
 }
+
+/**
+ * A short, fixed code for a failed sign-in, safe to store in audit_logs.
+ * Never returns any part of the typed e-mail address or of the raw error text
+ * (which can echo user input), only one of these constants.
+ */
+export type AuthFailureReason =
+  | "network"
+  | "invalid_credentials"
+  | "rate_limited"
+  | "user_banned"
+  | "timeout"
+  | "other";
+
+export function authFailureReason(
+  err: unknown,
+  message?: string,
+): AuthFailureReason {
+  if (isNetworkError(err)) return "network";
+  const m = (
+    message ?? (err instanceof Error ? err.message : "")
+  ).toLowerCase();
+  if (m.includes("timed out") || m.includes("timeout")) return "timeout";
+  if (m.includes("invalid login") || m.includes("invalid credentials"))
+    return "invalid_credentials";
+  if (m.includes("too many") || m.includes("rate limit")) return "rate_limited";
+  if (m.includes("banned")) return "user_banned";
+  return "other";
+}

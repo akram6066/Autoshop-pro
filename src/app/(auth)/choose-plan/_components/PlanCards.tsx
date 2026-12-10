@@ -2,11 +2,12 @@
 
 import { useState, useTransition } from "react";
 import { choosePlan } from "../_actions";
+import { SELF_SERVICE_PLANS } from "@/lib/plans";
 import { buildPlanMeta, type Plan } from "./plan-meta";
 import { PlanCard } from "./PlanCard";
 import { PhoneStep } from "./PhoneStep";
 
-const PLAN_ORDER = ["trial", "pro", "ultra_pro"] as const;
+const PLAN_ORDER = SELF_SERVICE_PLANS;
 
 export function PlanCards({
   plans,
@@ -49,7 +50,7 @@ export function PlanCards({
     }
   }
 
-  const planMeta = buildPlanMeta(trialEnabled, trialDays);
+  const planMeta = buildPlanMeta(trialEnabled, trialDays, plans);
 
   function handleCardChoose(planName: string) {
     const plan = plans.find((p) => p.name === planName);

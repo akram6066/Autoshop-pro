@@ -2,51 +2,37 @@
 
 import Link from "next/link";
 import { formatCurrency } from "@/lib/utils";
-import type { Product, ProductVariant } from "@/types/app";
+import type { InventoryLocationRow } from "@/hooks/useInventoryLevels";
 import { StockBadge, VariantStockBadge } from "./StockBadges";
+import type { DeletingProductTarget } from "./DeleteProductModal";
+import type { RestockingProductTarget } from "./RestockModal";
 
 interface InventoryMobileListProps {
-  paginated: Product[];
-  variantsByProduct: Map<string, ProductVariant[]>;
+  rows: InventoryLocationRow[];
+  totalFilteredCount: number;
   page: number;
   totalPages: number;
-  filtered: Product[];
   PAGE_SIZE: number;
   selectedIds?: Set<string>;
   onToggleSelect?: (productId: string) => void;
   onSetPage: (p: number) => void;
-  onDeleteClick: (p: {
-    id: string;
-    name: string;
-    size?: string | null;
-    sku?: string | null;
-  }) => void;
+  onDeleteClick: (p: DeletingProductTarget) => void;
   onTransferClick: (p: {
     id: string;
     name: string;
-    room_id: string | null;
-  }) => void;
-  onRestockClick?: (p: {
-    id: string;
-    name: string;
     size?: string | null;
     sku?: string | null;
-    currentQty: number;
-    room_id?: string | null;
+    room_id: string | null;
   }) => void;
-  onShowCustomer?: (product: Product) => void;
-  roomMap?: Map<string, string>;
-  locationQty?: Map<string, number> | null;
+  onRestockClick?: (p: RestockingProductTarget) => void;
+  onShowCustomer?: (row: InventoryLocationRow) => void;
 }
 
 export function InventoryMobileList({
-  paginated,
-  variantsByProduct,
-  roomMap,
-  locationQty,
+  rows,
+  totalFilteredCount,
   page,
   totalPages,
-  filtered,
   PAGE_SIZE,
   selectedIds,
   onToggleSelect,
@@ -58,21 +44,22 @@ export function InventoryMobileList({
 }: InventoryMobileListProps) {
   return (
     <div className="sm:hidden space-y-2">
-      {paginated.map((product) => {
+      {rows.map((row) => {
+        const { product, hasVariants, roomVariants } = row;
         const isSelected = selectedIds?.has(product.id) ?? false;
-        const pVariants = variantsByProduct.get(product.id);
-        const hasVariants = !!pVariants?.length;
-        const totalQty = locationQty
-          ? (locationQty.get(product.id) ?? 0)
-          : hasVariants
-            ? pVariants!.reduce((s, v) => s + v.quantity, 0)
-            : product.quantity;
-        const roomName = product.room_id
-          ? roomMap?.get(product.room_id)
-          : undefined;
+        const isMultiRoom = row.sharedRoomCount > 1;
+        const variantPrices = hasVariants
+          ? roomVariants.map((v) => v.price)
+          : [];
+        const minVarPrice =
+          variantPrices.length > 0 ? Math.min(...variantPrices) : null;
+        const maxVarPrice =
+          variantPrices.length > 0 ? Math.max(...variantPrices) : null;
+
         return (
           <div
-            key={product.id}
+            key={row.rowKey}
+            data-testid={`inventory-mobile-card-${row.rowKey}`}
             className="card px-4 py-3 transition-colors"
             style={{
               background: isSelected
@@ -92,7 +79,7 @@ export function InventoryMobileList({
                     onChange={() => onToggleSelect(product.id)}
                     className="cursor-pointer rounded border-gray-300 accent-blue-600"
                     style={{ width: 18, height: 18 }}
-                    aria-label={`Select ${product.name}`}
+                    aria-label={`Select ${product.name}${row.roomName ? ` (${row.roomName})` : ""}`}
                   />
                 </div>
               )}
@@ -105,49 +92,82 @@ export function InventoryMobileList({
                   {product.name}
                 </Link>
                 <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                  <span
+                    className="text-xs font-mono"
+                    style={{ color: "var(--color-ink-tertiary)" }}
+                  >
+                    {product.sku || "No SKU"}
+                  </span>
                   {hasVariants ? (
                     <span
                       className="text-xs"
-                      style={{ color: "var(--color-ink-tertiary)" }}
+                      style={{ color: "var(--color-ink-secondary)" }}
                     >
-                      {pVariants!.length} size
-                      {pVariants!.length !== 1 ? "s" : ""}
+                      {roomVariants.length === 1 && isMultiRoom
+                        ? roomVariants[0].size
+                        : `${roomVariants.length} size${roomVariants.length !== 1 ? "s" : ""}`}
                     </span>
                   ) : (
-                    <>
+                    product.size && (
                       <span
-                        className="text-xs font-mono"
-                        style={{ color: "var(--color-ink-tertiary)" }}
+                        className="text-xs"
+                        style={{ color: "var(--color-ink-secondary)" }}
                       >
-                        {product.sku || "No SKU"}
+                        {product.size}
                       </span>
-                      {product.size && (
-                        <span
-                          className="text-xs"
-                          style={{ color: "var(--color-ink-secondary)" }}
-                        >
-                          {product.size}
-                        </span>
-                      )}
-                      {roomName && (
-                        <span
-                          className="text-xs px-1.5 py-0.5 rounded"
-                          style={{
-                            background: "var(--color-surface-2)",
-                            color: "var(--color-ink-secondary)",
-                          }}
-                        >
-                          {roomName}
-                        </span>
-                      )}
-                    </>
+                    )
                   )}
                 </div>
+                {row.roomName && (
+                  <div
+                    data-testid={`inventory-mobile-location-${row.rowKey}`}
+                    className="flex items-center gap-1 mt-1.5 flex-wrap"
+                  >
+                    <span
+                      className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-md font-medium"
+                      style={{
+                        background: isMultiRoom
+                          ? "var(--color-badge-blue-bg)"
+                          : "var(--color-surface-2)",
+                        color: isMultiRoom
+                          ? "var(--color-badge-blue-text)"
+                          : "var(--color-ink-secondary)",
+                        border: isMultiRoom
+                          ? "1px solid var(--color-badge-blue-border)"
+                          : "1px solid var(--color-border-subtle)",
+                      }}
+                    >
+                      <svg
+                        width="11"
+                        height="11"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                        className="shrink-0"
+                        aria-hidden="true"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth="2"
+                          d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"
+                        />
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth="2"
+                          d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"
+                        />
+                      </svg>
+                      <span>{row.roomName}</span>
+                    </span>
+                  </div>
+                )}
               </div>
               {hasVariants ? (
-                <VariantStockBadge variants={pVariants!} />
+                <VariantStockBadge variants={roomVariants} />
               ) : (
-                <StockBadge qty={totalQty} minStock={product.min_stock} />
+                <StockBadge qty={row.roomQty} minStock={product.min_stock} />
               )}
             </div>
             <div className="flex items-center justify-between mt-2 pt-2 border-t border-[var(--color-border-subtle)]">
@@ -156,13 +176,20 @@ export function InventoryMobileList({
                   className="text-sm font-medium"
                   style={{ color: "var(--color-ink-primary)" }}
                 >
-                  {hasVariants ? "—" : formatCurrency(product.price)}
+                  {hasVariants
+                    ? minVarPrice !== null
+                      ? minVarPrice === maxVarPrice
+                        ? formatCurrency(minVarPrice)
+                        : `from ${formatCurrency(minVarPrice)}`
+                      : "—"
+                    : formatCurrency(product.price)}
                 </span>
                 <span
-                  className="text-xs"
+                  data-testid={`inventory-mobile-qty-${row.rowKey}`}
+                  className="text-xs font-medium"
                   style={{ color: "var(--color-ink-tertiary)" }}
                 >
-                  qty {totalQty}
+                  qty {row.roomQty}
                 </span>
               </div>
               <div className="flex items-center gap-1 justify-end">
@@ -172,11 +199,17 @@ export function InventoryMobileList({
                     onTransferClick({
                       id: product.id,
                       name: product.name,
-                      room_id: product.room_id,
+                      size: product.size,
+                      sku: product.sku,
+                      room_id: row.roomId ?? product.room_id,
                     })
                   }
                   className="btn btn-ghost btn-sm btn-icon"
-                  title="Transfer Stock"
+                  title={
+                    row.roomName
+                      ? `Transfer from ${row.roomName}`
+                      : "Transfer Stock"
+                  }
                 >
                   <svg width="14" height="14" fill="none" viewBox="0 0 24 24">
                     <path
@@ -196,12 +229,13 @@ export function InventoryMobileList({
                       name: product.name,
                       size: product.size,
                       sku: product.sku,
-                      currentQty: totalQty,
-                      room_id: product.room_id,
+                      currentQty: row.roomQty,
+                      room_id: row.roomId ?? product.room_id,
+                      roomName: row.roomName,
                     })
                   }
                   className="btn btn-ghost btn-sm btn-icon"
-                  title="Restock"
+                  title={row.roomName ? `Restock ${row.roomName}` : "Restock"}
                 >
                   <svg width="14" height="14" fill="none" viewBox="0 0 24 24">
                     <path
@@ -216,7 +250,7 @@ export function InventoryMobileList({
                 {onShowCustomer && (
                   <button
                     type="button"
-                    onClick={() => onShowCustomer(product)}
+                    onClick={() => onShowCustomer(row)}
                     className="btn btn-ghost btn-sm btn-icon"
                     title="Show Customer View"
                     aria-label="Show Customer View"
@@ -272,6 +306,10 @@ export function InventoryMobileList({
                       name: product.name,
                       size: product.size,
                       sku: product.sku,
+                      roomName: row.roomName,
+                      roomQty: row.roomQty,
+                      sharedRoomCount: row.sharedRoomCount,
+                      shopTotalQty: row.shopTotalQty,
                     })
                   }
                   className="btn btn-ghost btn-sm btn-icon"
@@ -300,8 +338,8 @@ export function InventoryMobileList({
             style={{ color: "var(--color-ink-tertiary)" }}
           >
             {page * PAGE_SIZE + 1}–
-            {Math.min((page + 1) * PAGE_SIZE, filtered.length)} of{" "}
-            {filtered.length}
+            {Math.min((page + 1) * PAGE_SIZE, totalFilteredCount)} of{" "}
+            {totalFilteredCount}
           </span>
           <div className="flex gap-2">
             <button

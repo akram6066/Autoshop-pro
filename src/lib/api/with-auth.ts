@@ -76,6 +76,26 @@ export function withAuth(handler: AuthedHandler) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    return handler(req, { user, supabase });
+    // Safety net: whatever a handler throws, the customer gets a generic
+    // message (never the raw error); the real one is logged for us.
+    try {
+      return await handler(req, { user, supabase });
+    } catch (err) {
+      console.error(
+        `[api] unhandled error on ${req.method} ${req.nextUrl.pathname}`,
+        err,
+      );
+      void logEvent({
+        category: "api",
+        level: "error",
+        message: `Unhandled error on ${req.nextUrl.pathname}: ${err instanceof Error ? err.message : String(err)}`,
+        details: { path: req.nextUrl.pathname, method: req.method },
+        path: req.nextUrl.pathname,
+      });
+      return NextResponse.json(
+        { error: "Something went wrong. Please try again." },
+        { status: 500 },
+      );
+    }
   };
 }

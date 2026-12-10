@@ -6,8 +6,12 @@ import { fetchPlans, dbPlanToBilling } from "@/lib/plans";
 import { BillingStatusCard } from "./_components/BillingStatusCard";
 import { PlanSelector } from "./_components/PlanSelector";
 import { AdminOverrideBanner } from "./_components/AdminOverrideBanner";
+import {
+  PaymentHistoryCard,
+  type InvoiceRow,
+} from "./_components/PaymentHistoryCard";
 
-export const metadata = { title: "Billing — AutoShop Pro" };
+export const metadata = { title: "Billing — Kazivida" };
 
 export default async function BillingPage({
   searchParams,
@@ -51,10 +55,11 @@ export default async function BillingPage({
   const shopId = (profile?.shop_id ?? null) as string | null;
 
   const db = adminDb();
+  // Same calendar month the database limit counts: Africa/Nairobi (UTC+3, no DST).
+  const nairobiNow = new Date(new Date().getTime() + 3 * 3_600_000);
   const monthStart = new Date(
-    new Date().getFullYear(),
-    new Date().getMonth(),
-    1,
+    Date.UTC(nairobiNow.getUTCFullYear(), nairobiNow.getUTCMonth(), 1) -
+      3 * 3_600_000,
   ).toISOString();
 
   const [shopsRes, productsRes, staffRes, salesRes] = await Promise.all([
@@ -85,6 +90,16 @@ export default async function BillingPage({
           .gte("created_at", monthStart)
       : Promise.resolve({ count: 0 }),
   ]);
+
+  // The user's own invoices, read through their login so RLS limits them to their rows.
+  const { data: invoiceRows } = await supabase
+    .from("billing_invoices")
+    .select(
+      "id, invoice_number, plan_display_name, billing_cycle, period_start, period_end, total_paid_kes, mpesa_receipt_number, status, issued_at",
+    )
+    .order("issued_at", { ascending: false })
+    .limit(24);
+  const invoices = (invoiceRows ?? []) as InvoiceRow[];
 
   const usage = {
     shops: { current: shopsRes.count ?? 0, max: sub.plan.max_shops },
@@ -137,6 +152,7 @@ export default async function BillingPage({
         <div>
           <BillingStatusCard sub={sub} usage={usage} />
           {sub.is_admin_override && <AdminOverrideBanner />}
+          <PaymentHistoryCard invoices={invoices} />
         </div>
 
         {/* Right: plan selector */}

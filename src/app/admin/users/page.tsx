@@ -1,80 +1,92 @@
 import { adminDb } from "@/lib/admin/db";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { requirePermissionPage } from "@/lib/admin/require-admin";
 import {
   AdminCard,
   AdminPageWrapper,
   AdminPagination,
+  parseAdminPage,
 } from "@/app/admin/_components/AdminUI";
 import { UserSearchForm } from "./_components/UserSearchForm";
 import { UsersTable, type MergedUser } from "./_components/UsersTable";
 import { CreateAdminUserButton } from "./_components/CreateAdminUserButton";
+import { hasPermission, type AdminRole } from "@/lib/admin/permissions";
 
 interface PageProps {
-  searchParams: Promise<{ q?: string; page?: string }>;
+  searchParams: Promise<{
+    q?: string;
+    page?: string;
+    role?: string;
+    status?: string;
+  }>;
 }
 
 const PAGE_SIZE = 20;
 
 export default async function AdminUsersPage({ searchParams }: PageProps) {
-  const { q = "", page = "1" } = await searchParams;
-  const pageNum = Math.max(1, parseInt(page));
-
-  const supabase = await createServerSupabaseClient();
+  const admin = await requirePermissionPage("users.view");
   const {
-    data: { user: currentUser },
-  } = await supabase.auth.getUser();
+    q: rawQ = "",
+    page,
+    role: rawRole,
+    status: rawStatus,
+  } = await searchParams;
+  const q = rawQ.trim().slice(0, 80);
+  const role = [
+    "none",
+    "super_admin",
+    "support_admin",
+    "billing_admin",
+    "technical_admin",
+  ].includes(rawRole ?? "")
+    ? rawRole!
+    : null;
+  const status = ["active", "suspended"].includes(rawStatus ?? "")
+    ? rawStatus!
+    : null;
+  const pageNum = parseAdminPage(page);
 
   const db = adminDb();
-  const { data: authData } = await db.auth.admin.listUsers({
-    perPage: 1000,
-    page: 1,
-  });
-  const authUsers = authData?.users ?? [];
-
-  const { data: profiles } = await db
-    .from("profiles")
-    .select("id, full_name, is_admin, created_at");
-
-  const profileMap = new Map(
-    (profiles ?? []).map((p) => [
-      p.id as string,
-      p as {
-        id: string;
-        full_name: string | null;
-        is_admin: boolean;
-        created_at: string;
-      },
-    ]),
+  const { data: rpcData, error: rpcError } = await db.rpc(
+    "admin_search_users",
+    {
+      p_admin_id: admin.adminId,
+      p_search: q,
+      p_role: role,
+      p_status: status,
+      p_page: pageNum,
+      p_page_size: PAGE_SIZE,
+    },
   );
 
-  let merged: MergedUser[] = authUsers.map((u) => {
-    const p = profileMap.get(u.id);
-    return {
-      id: u.id,
-      email: u.email ?? null,
-      full_name: p?.full_name ?? null,
-      is_admin: p?.is_admin ?? false,
-      created_at: p?.created_at ?? u.created_at,
-    };
-  });
+  let total = 0;
+  let users: MergedUser[] = [];
+  let loadError = false;
 
-  if (q.trim()) {
-    const lq = q.toLowerCase();
-    merged = merged.filter(
-      (u) =>
-        u.full_name?.toLowerCase().includes(lq) ||
-        u.email?.toLowerCase().includes(lq),
-    );
+  if (!rpcError && rpcData) {
+    const payload = rpcData as { total?: number; rows?: MergedUser[] };
+    total = payload.total ?? 0;
+    users = payload.rows ?? [];
+  } else {
+    // No fallback that loads every user: fail visibly instead of degrading performance.
+    loadError = true;
   }
 
-  merged.sort(
-    (a, b) =>
-      new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-  );
+  // Roles for just the users on this page (platform_admins is tiny and keyed by user_id).
+  if (users.length > 0) {
+    const { data: roles } = await db
+      .from("platform_admins")
+      .select("user_id, role")
+      .in(
+        "user_id",
+        users.map((u) => u.id),
+      );
+    const roleMap = new Map(
+      (roles ?? []).map((r) => [r.user_id as string, r.role as AdminRole]),
+    );
+    users = users.map((u) => ({ ...u, admin_role: roleMap.get(u.id) ?? null }));
+  }
 
-  const total = merged.length;
   const totalPages = Math.ceil(total / PAGE_SIZE);
-  const users = merged.slice((pageNum - 1) * PAGE_SIZE, pageNum * PAGE_SIZE);
 
   return (
     <AdminPageWrapper>
@@ -102,16 +114,32 @@ export default async function AdminUsersPage({ searchParams }: PageProps) {
             {total} registered account{total !== 1 ? "s" : ""}
           </p>
         </div>
-        <CreateAdminUserButton />
+        {hasPermission(admin.role, "admins.manage") && (
+          <CreateAdminUserButton />
+        )}
       </div>
-      <UserSearchForm q={q} />
+      <UserSearchForm q={q} role={role ?? ""} status={status ?? ""} />
+      {loadError && (
+        <p role="alert" style={{ color: "#dc2626", marginBottom: 16 }}>
+          Could not load users. Check that the latest database migrations are
+          applied, then reload.
+        </p>
+      )}
       <AdminCard>
-        <UsersTable users={users} currentUserId={currentUser?.id ?? ""} />
+        <UsersTable
+          users={users}
+          currentUserId={admin.adminId}
+          canManageAdmins={hasPermission(admin.role, "admins.manage")}
+          canDeleteUsers={hasPermission(admin.role, "users.delete")}
+          canSuspendUsers={hasPermission(admin.role, "users.manage")}
+        />
       </AdminCard>
       <AdminPagination
         current={pageNum}
         total={totalPages}
-        hrefFn={(p) => `?q=${encodeURIComponent(q)}&page=${p}`}
+        hrefFn={(p) =>
+          `?${new URLSearchParams({ ...(q ? { q } : {}), ...(role ? { role } : {}), ...(status ? { status } : {}), page: String(p) })}`
+        }
       />
     </AdminPageWrapper>
   );

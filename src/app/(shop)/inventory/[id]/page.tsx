@@ -3,8 +3,9 @@
 import { useState, useMemo, use } from "react";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
+import { useCan } from "@/hooks/useCan";
 import { useAuthStore, selectShopId } from "@/stores/authStore";
-import { useProduct, useDeleteProduct } from "@/hooks/useProducts";
+import { useProductWithStatus, useDeleteProduct } from "@/hooks/useProducts";
 import { useProductVariants } from "@/hooks/useVariants";
 import { useRooms } from "@/hooks/useRooms";
 import { useTeam } from "@/hooks/useTeam";
@@ -15,6 +16,7 @@ import {
 import type { InventoryMovementType } from "@/types/app";
 import { friendlyError } from "@/lib/api/errors";
 
+import { ProductCostCard } from "@/components/purchasing/ProductCostCard";
 import { ProductStockLocationsTab } from "../_components/tabs/ProductStockLocationsTab";
 import { ProductMovementTrackingTab } from "../_components/tabs/ProductMovementTrackingTab";
 import { StockAdjustmentModal } from "../_components/StockAdjustmentModal";
@@ -42,8 +44,16 @@ export default function ProductDetailPage({
   const { id } = use(params);
   const router = useRouter();
   const shopId = useAuthStore(selectShopId);
+  const canSeePrices = useCan("manage_prices");
+  const canSeePurchases = useCan("manage_purchases");
+  // Cost prices are visible to whoever may set prices or buy stock.
+  const isOwner = canSeePrices || canSeePurchases;
+  const canAdjustStock = useCan("adjust_stock");
 
-  const product = useProduct(shopId, id);
+  const { product, isLoading: productLoading } = useProductWithStatus(
+    shopId,
+    id,
+  );
   const { data: rooms = [] } = useRooms(shopId);
   const { data: team = [] } = useTeam(shopId);
   const { data: variants = [] } = useProductVariants(id);
@@ -81,6 +91,18 @@ export default function ProductDetailPage({
     [team],
   );
 
+  if (!product && productLoading) {
+    return (
+      <div
+        className="flex items-center justify-center h-48"
+        role="status"
+        aria-live="polite"
+      >
+        <p style={{ color: "var(--color-ink-tertiary)" }}>Loading product…</p>
+      </div>
+    );
+  }
+
   if (!product) {
     return (
       <div className="flex items-center justify-center h-48">
@@ -94,7 +116,20 @@ export default function ProductDetailPage({
     ? variants.reduce((s, v) => s + v.quantity, 0)
     : product.quantity;
 
+  function handleOpenTransfer() {
+    if (!canAdjustStock) {
+      toast.error("You do not have permission to transfer stock.");
+      return;
+    }
+    setTransferModalOpen(true);
+  }
+
   function handleOpenAdjust(type?: InventoryMovementType, locationId?: string) {
+    // Receiving stock stays open to everyone; corrections need the permission (the server enforces it).
+    if (type !== "RESTOCK" && !canAdjustStock) {
+      toast.error("You do not have permission to adjust stock.");
+      return;
+    }
     setAdjustDefaultType(type);
     setAdjustLocationId(locationId);
     setAdjustModalOpen(true);
@@ -176,7 +211,9 @@ export default function ProductDetailPage({
         isEditing={editing}
         activeTab={activeTab}
         onOpenRestock={() => handleOpenAdjust("RESTOCK")}
-        onOpenTransfer={() => setTransferModalOpen(true)}
+        onOpenAdjust={() => handleOpenAdjust()}
+        onOpenTransfer={handleOpenTransfer}
+        canAdjustStock={canAdjustStock}
         onStartEditing={() => setEditing(true)}
         onOpenArchive={() => setArchiveModalOpen(true)}
         onOpenDelete={() => setDeleteModalOpen(true)}
@@ -232,8 +269,9 @@ export default function ProductDetailPage({
             totalQuantity={totalStock}
             minStock={product.min_stock}
             onOpenAdjustModal={handleOpenAdjust}
-            onOpenTransferModal={() => setTransferModalOpen(true)}
+            onOpenTransferModal={handleOpenTransfer}
           />
+          {isOwner && <ProductCostCard shopId={shopId} productId={id} />}
         </div>
       )}
 
@@ -249,7 +287,7 @@ export default function ProductDetailPage({
             roomMap={roomMap}
             teamMap={teamMap}
             onOpenRestockModal={() => handleOpenAdjust("RESTOCK")}
-            onOpenTransferModal={() => setTransferModalOpen(true)}
+            onOpenTransferModal={handleOpenTransfer}
             onOpenAdjustModal={() => handleOpenAdjust()}
           />
         </div>
@@ -266,6 +304,12 @@ export default function ProductDetailPage({
             currentQty: totalStock,
             room_id: adjustLocationId || product.room_id,
           }}
+          variants={variants.map((v) => ({
+            id: v.id,
+            size: v.size,
+            sku: v.sku,
+            quantity: v.quantity,
+          }))}
           defaultType={adjustDefaultType}
           onClose={() => setAdjustModalOpen(false)}
         />

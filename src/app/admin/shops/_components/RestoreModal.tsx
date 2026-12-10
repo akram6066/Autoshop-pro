@@ -4,11 +4,13 @@ import { Spinner } from "./EditShopModal";
 export function RestoreModal({
   shopName,
   pending,
+  error,
   onRestore,
   onClose,
 }: {
   shopName: string;
   pending: boolean;
+  error?: string | null;
   onRestore: () => void;
   onClose: () => void;
 }) {
@@ -125,6 +127,24 @@ export function RestoreModal({
             members again immediately.
           </p>
         </div>
+
+        {error && (
+          <p
+            role="alert"
+            style={{
+              fontSize: "0.8125rem",
+              color: "#991b1b",
+              background: "#fef2f2",
+              border: "1px solid #fca5a5",
+              borderRadius: 10,
+              padding: "10px 14px",
+              margin: "0 0 18px",
+              lineHeight: 1.5,
+            }}
+          >
+            {error}
+          </p>
+        )}
 
         <div
           style={{

@@ -12,9 +12,11 @@ describe("refused transfer into another shop", () => {
     );
   });
 
-  it("other authorization failures keep the owner message", () => {
+  it("other authorization failures get the neutral message", () => {
     expect(
       friendlyError({ message: "Not authorized", code: "42501" }, "x"),
-    ).toBe("You need owner permissions to do this.");
+    ).toBe(
+      "You do not have permission to do this. Ask the shop owner if you need access.",
+    );
   });
 });

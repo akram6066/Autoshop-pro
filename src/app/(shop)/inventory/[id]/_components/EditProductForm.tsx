@@ -8,6 +8,7 @@ import { productSchema } from "@/lib/validations/domain";
 import { friendlyError } from "@/lib/api/errors";
 import { useUpdateProduct } from "@/hooks/useProducts";
 import { useCategories } from "@/hooks/useCategories";
+import { useCanSetPrices } from "@/hooks/useCanSetPrices";
 import type { Product, Room, Category } from "@/types/app";
 
 interface EditFormProps {
@@ -26,6 +27,7 @@ export function EditForm({
   const shopId = useAuthStore(selectShopId);
   const user = useAuthStore((s) => s.user);
   const { mutateAsync: updateProduct, isPending } = useUpdateProduct();
+  const canSetPrices = useCanSetPrices();
 
   const { data: categories = [] } = useCategories(shopId);
   const [name, setName] = useState(product.name);
@@ -70,7 +72,8 @@ export function EditForm({
         room_id: roomId,
         quantity: parsed.data.quantity,
         min_stock: parsed.data.min_stock,
-        price: parsed.data.price,
+        // Staff never submit a price (manage_product refuses it).
+        ...(canSetPrices ? { price: parsed.data.price } : {}),
         size: parsed.data.size,
       },
       quantityDelta,
@@ -227,7 +230,11 @@ export function EditForm({
                 className="input"
                 type="number"
                 min={0}
-                value={price}
+                value={Number.isNaN(price) ? "" : price}
+                disabled={!canSetPrices}
+                title={
+                  canSetPrices ? undefined : "Only owners can change prices"
+                }
                 onChange={(e) => setPrice(e.target.valueAsNumber)}
               />
             </div>
@@ -255,7 +262,7 @@ export function EditForm({
                 className="input"
                 type="number"
                 min={0}
-                value={quantity}
+                value={Number.isNaN(quantity) ? "" : quantity}
                 onChange={(e) => setQuantity(e.target.valueAsNumber)}
               />
             </div>
@@ -268,7 +275,13 @@ export function EditForm({
                 type="number"
                 min={0}
                 value={minStock}
-                onChange={(e) => setMinStock(e.target.valueAsNumber)}
+                onChange={(e) =>
+                  setMinStock(
+                    Number.isNaN(e.target.valueAsNumber)
+                      ? 0
+                      : e.target.valueAsNumber,
+                  )
+                }
               />
             </div>
           </>

@@ -175,6 +175,12 @@ export function AdminEmptyRow({
   );
 }
 
+/** Parses a `?page=` query string parameter safely into a positive integer >= 1. */
+export function parseAdminPage(raw: string | undefined): number {
+  const n = Number.parseInt(raw ?? "1", 10);
+  return Number.isFinite(n) && n >= 1 ? n : 1;
+}
+
 // ── AdminPagination ──────────────────────────────────────────────────────────
 export function AdminPagination({
   current,
@@ -186,34 +192,78 @@ export function AdminPagination({
   hrefFn: (p: number) => string;
 }) {
   if (total <= 1) return null;
-  const pages = Array.from({ length: Math.min(total, 10) }, (_, i) => i + 1);
+
+  const clampedCurrent = Math.min(Math.max(1, current), total);
+  const windowPages = new Set<number>([1, total]);
+  for (let p = clampedCurrent - 2; p <= clampedCurrent + 2; p++) {
+    if (p >= 1 && p <= total) windowPages.add(p);
+  }
+  const sorted = [...windowPages].sort((a, b) => a - b);
+
+  const items: Array<number | "ellipsis-start" | "ellipsis-end"> = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const p = sorted[i];
+    if (i > 0 && p - sorted[i - 1] > 1) {
+      items.push(i === 1 ? "ellipsis-start" : "ellipsis-end");
+    }
+    items.push(p);
+  }
+
+  const btnStyle = (active: boolean): React.CSSProperties => ({
+    padding: "6px 12px",
+    borderRadius: 6,
+    fontSize: "0.875rem",
+    fontWeight: active ? 700 : 500,
+    background: active ? "#0f172a" : "white",
+    color: active ? "white" : "#475569",
+    border: "1px solid #e2e8f0",
+    textDecoration: "none",
+  });
+
   return (
     <div
       style={{
         display: "flex",
-        gap: 8,
+        gap: 6,
         marginTop: 20,
         justifyContent: "flex-end",
+        alignItems: "center",
+        flexWrap: "wrap",
       }}
     >
-      {pages.map((p) => (
-        <Link
-          key={p}
-          href={hrefFn(p)}
-          style={{
-            padding: "6px 12px",
-            borderRadius: 6,
-            fontSize: "0.875rem",
-            fontWeight: p === current ? 700 : 400,
-            background: p === current ? "#0f172a" : "white",
-            color: p === current ? "white" : "#475569",
-            border: "1px solid #e2e8f0",
-            textDecoration: "none",
-          }}
-        >
-          {p}
+      {clampedCurrent > 1 && (
+        <Link href={hrefFn(clampedCurrent - 1)} style={btnStyle(false)}>
+          Prev
         </Link>
-      ))}
+      )}
+      {items.map((item) =>
+        typeof item === "string" ? (
+          <span
+            key={item}
+            style={{
+              padding: "6px 6px",
+              fontSize: "0.875rem",
+              color: "#94a3b8",
+            }}
+          >
+            …
+          </span>
+        ) : (
+          <Link
+            key={item}
+            href={hrefFn(item)}
+            aria-current={item === clampedCurrent ? "page" : undefined}
+            style={btnStyle(item === clampedCurrent)}
+          >
+            {item}
+          </Link>
+        ),
+      )}
+      {clampedCurrent < total && (
+        <Link href={hrefFn(clampedCurrent + 1)} style={btnStyle(false)}>
+          Next
+        </Link>
+      )}
     </div>
   );
 }
@@ -231,6 +281,7 @@ export function AdminInitial({
   color: string;
   round?: boolean;
 }) {
+  const ch = (name?.trim()?.[0] ?? "?").toUpperCase();
   return (
     <div
       style={{
@@ -247,7 +298,7 @@ export function AdminInitial({
         flexShrink: 0,
       }}
     >
-      {(name ?? "?")[0].toUpperCase()}
+      {ch}
     </div>
   );
 }

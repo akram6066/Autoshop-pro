@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { enforceRateLimit, getClientId } from "@/lib/api/rate-limit";
 
 const schema = z.object({
   name: z.string().min(1).max(200).trim(),
@@ -10,6 +11,14 @@ const schema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  // Public, unauthenticated endpoint: throttle per client to stop inbox spam.
+  const limited = await enforceRateLimit(
+    req,
+    { name: "contact-form", limit: 5, windowSec: 3600 },
+    getClientId(req),
+  );
+  if (limited) return limited;
+
   let body: unknown;
   try {
     body = await req.json();

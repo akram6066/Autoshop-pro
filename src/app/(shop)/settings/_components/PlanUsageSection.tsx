@@ -11,6 +11,7 @@ import {
   type LimitItem,
 } from "@/components/shop/LimitWarningBanner";
 import type { SubInfo } from "./sub-types";
+import { isUnlimited } from "@/lib/subscription/pricing";
 
 export type { SubInfo, SubPlan } from "./sub-types";
 
@@ -205,7 +206,7 @@ export function PlanUsageSection({
                 href="/billing?plan=ultra_pro"
                 className="btn btn-secondary btn-sm"
               >
-                Upgrade to Big Companies →
+                Upgrade to Business →
               </Link>
             )}
             {isPro && sub.plan.name !== "pro" && !sub.isAdminOverride && (
@@ -270,7 +271,7 @@ export function PlanUsageSection({
                 },
               ];
               const anyNear = limitItems.some(
-                (i) => i.max < 999999 && i.current / i.max >= 0.8,
+                (i) => !isUnlimited(i.max) && i.current / i.max >= 0.8,
               );
               if (!anyNear || isPro) return null;
               return (

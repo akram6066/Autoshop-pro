@@ -1,5 +1,6 @@
 "use client";
 
+import { isFreePlanName } from "@/lib/plans";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -23,7 +24,8 @@ export default function ActivityPage() {
   const [filter, setFilter] = useState<FilterValue>("all");
 
   useEffect(() => {
-    if (planName === "trial" || planName === "free") router.replace("/billing");
+    if (planName !== null && isFreePlanName(planName))
+      router.replace("/billing");
   }, [planName, router]);
 
   const {
@@ -34,12 +36,12 @@ export default function ActivityPage() {
   } = useQuery({
     queryKey: ["activity", shopId],
     queryFn: () => fetchActivity(shopId!),
-    enabled: !!shopId && isOwner && planName !== "trial" && planName !== "free",
+    enabled:
+      !!shopId && isOwner && planName !== null && !isFreePlanName(planName),
     staleTime: 1000 * 60,
   });
 
-  if (planName === null || planName === "trial" || planName === "free")
-    return null;
+  if (planName === null || isFreePlanName(planName)) return null;
 
   const filtered =
     filter === "all"

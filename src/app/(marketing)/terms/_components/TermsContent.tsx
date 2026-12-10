@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ROOT_DOMAIN } from "@/lib/site";
 import { PolicySection, P, Ul } from "../../_components/PolicySection";
 import { PolicyFooter } from "../../_components/PolicyFooter";
 
@@ -7,17 +8,17 @@ export function TermsContent({ effectiveDate }: { effectiveDate: string }) {
     <>
       <PolicySection title="1. Acceptance of Terms">
         <P>
-          By accessing or using AutoShop Pro (&ldquo;the Service&rdquo;), you
-          agree to be bound by these Terms of Service (&ldquo;Terms&rdquo;). If
-          you are using the Service on behalf of a business, you represent that
-          you have the authority to bind that business to these Terms.
+          By accessing or using Kazivida (&ldquo;the Service&rdquo;), you agree
+          to be bound by these Terms of Service (&ldquo;Terms&rdquo;). If you
+          are using the Service on behalf of a business, you represent that you
+          have the authority to bind that business to these Terms.
         </P>
         <P>If you do not agree to these Terms, you may not use the Service.</P>
       </PolicySection>
 
       <PolicySection title="2. Description of Service">
         <P>
-          AutoShop Pro is a cloud-based, offline-first inventory management and
+          Kazivida is a cloud-based, offline-first inventory management and
           point-of-sale platform designed for automotive parts shops (tires,
           batteries, rims, and related products). The Service includes:
         </P>
@@ -36,8 +37,7 @@ export function TermsContent({ effectiveDate }: { effectiveDate: string }) {
 
       <PolicySection title="3. Accounts">
         <P>
-          You must create an account to use AutoShop Pro. You are responsible
-          for:
+          You must create an account to use Kazivida. You are responsible for:
         </P>
         <Ul>
           <li>
@@ -63,10 +63,10 @@ export function TermsContent({ effectiveDate }: { effectiveDate: string }) {
 
       <PolicySection title="4. Free Plan and Paid Plans">
         <P>
-          AutoShop Pro offers a <strong>free plan</strong> that includes one
-          shop, unlimited sales, full inventory tracking, and basic reports —
-          with no credit card required. Free plan features may change with
-          reasonable notice.
+          Kazivida offers a <strong>free plan</strong> that includes one shop, a
+          monthly allowance of sales, and inventory tracking — with no credit
+          card required. Every plan has usage limits, which are shown on the
+          pricing page. Free plan features may change with reasonable notice.
         </P>
         <P>
           Paid plans (when available) will be subject to the pricing and billing
@@ -108,9 +108,9 @@ export function TermsContent({ effectiveDate }: { effectiveDate: string }) {
 
       <PolicySection title="6. Your Data">
         <P>
-          You own all business data you enter into AutoShop Pro — your
-          inventory, sales records, and customer information. We do not sell
-          your data or use it for any purpose other than providing the Service.
+          You own all business data you enter into Kazivida — your inventory,
+          sales records, and customer information. We do not sell your data or
+          use it for any purpose other than providing the Service.
         </P>
         <P>
           By using the Service, you grant us a limited, non-exclusive licence to
@@ -127,9 +127,9 @@ export function TermsContent({ effectiveDate }: { effectiveDate: string }) {
       <PolicySection title="7. Availability and Offline Mode">
         <P>
           We aim for high availability but do not guarantee uninterrupted access
-          to the cloud-based features. AutoShop Pro is designed to continue
-          working offline — sales and inventory changes made offline will sync
-          when connectivity is restored.
+          to the cloud-based features. Kazivida is designed to continue working
+          offline — sales and inventory changes made offline will sync when
+          connectivity is restored.
         </P>
         <P>
           We are not liable for any data loss resulting from failed syncs due to
@@ -140,9 +140,9 @@ export function TermsContent({ effectiveDate }: { effectiveDate: string }) {
 
       <PolicySection title="8. Intellectual Property">
         <P>
-          The AutoShop Pro name, logo, design, and all software are the
-          exclusive property of AutoShop Pro and its licensors. Nothing in these
-          Terms transfers any intellectual property rights to you.
+          The Kazivida name, logo, design, and all software are the exclusive
+          property of Kazivida and its licensors. Nothing in these Terms
+          transfers any intellectual property rights to you.
         </P>
         <P>
           You may not use our name, logo, or trademarks without our prior
@@ -162,11 +162,11 @@ export function TermsContent({ effectiveDate }: { effectiveDate: string }) {
 
       <PolicySection title="10. Limitation of Liability">
         <P>
-          To the fullest extent permitted by law, AutoShop Pro shall not be
-          liable for any indirect, incidental, special, consequential, or
-          punitive damages, including but not limited to loss of profits, data,
-          or business opportunities, arising out of or related to your use of
-          the Service, even if we have been advised of the possibility of such
+          To the fullest extent permitted by law, Kazivida shall not be liable
+          for any indirect, incidental, special, consequential, or punitive
+          damages, including but not limited to loss of profits, data, or
+          business opportunities, arising out of or related to your use of the
+          Service, even if we have been advised of the possibility of such
           damages.
         </P>
         <P>
@@ -226,7 +226,7 @@ export function TermsContent({ effectiveDate }: { effectiveDate: string }) {
           <li>
             Contact form:{" "}
             <Link href="/contact" style={{ color: "var(--color-brand-600)" }}>
-              autoshoppro.com/contact
+              {ROOT_DOMAIN}/contact
             </Link>
           </li>
         </Ul>

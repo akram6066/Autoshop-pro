@@ -119,21 +119,19 @@ export default function UpdatePasswordPage() {
         <div className="lg:hidden text-center mb-8">
           <Image
             src="/logo.svg"
-            alt="AutoShop Pro"
-            width={260}
-            height={60}
+            alt="Kazivida"
+            width={218}
+            height={48}
             className="h-9 w-auto mx-auto dark:hidden"
-            style={{ width: "auto", height: "auto" }}
             priority
             loading="eager"
           />
           <Image
             src="/logo-dark.svg"
-            alt="AutoShop Pro"
-            width={260}
-            height={60}
+            alt="Kazivida"
+            width={218}
+            height={48}
             className="h-9 w-auto mx-auto hidden dark:block"
-            style={{ width: "auto", height: "auto" }}
             priority
             loading="eager"
           />

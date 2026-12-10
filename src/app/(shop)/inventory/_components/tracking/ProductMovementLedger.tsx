@@ -80,7 +80,7 @@ export function ProductMovementLedger({
                 onClick={() => onSelectFilter(pill.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
                   active
-                    ? "bg-brand-600 text-white shadow-sm"
+                    ? "bg-brand-500 text-white shadow-sm"
                     : "bg-[var(--color-surface-2)] text-[var(--color-ink-secondary)] hover:bg-[var(--color-surface-3)] hover:text-[var(--color-ink-primary)]"
                 }`}
               >

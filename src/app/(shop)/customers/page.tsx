@@ -6,9 +6,13 @@ import { useAuthStore, selectShopId } from "@/stores/authStore";
 import { useCustomers } from "@/hooks/useCustomers";
 import { SearchBar } from "@/components/ui/SearchBar";
 import { CollectDebtModal } from "@/components/customers/CollectDebtModal";
+import { useCan } from "@/hooks/useCan";
+import { DeleteCustomerModal } from "@/components/customers/DeleteCustomerModal";
 import { CustomerStatsBar } from "./_components/CustomerStatsBar";
 import { CustomerList } from "./_components/CustomerList";
 import type { Customer } from "@/types/app";
+
+import { smartFilter, phoneFields } from "@/lib/search/smartSearch";
 
 export default function CustomersPage() {
   const shopId = useAuthStore(selectShopId);
@@ -16,13 +20,16 @@ export default function CustomersPage() {
   const { data: customers = [], isLoading, isError } = useCustomers(shopId);
   const [search, setSearch] = useState("");
   const [collectTarget, setCollectTarget] = useState<Customer | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Customer | null>(null);
+  const canDeleteCustomers = useCan("delete_customers");
 
   const filtered = useMemo(() => {
-    const q = search.toLowerCase().trim();
-    if (!q) return customers;
-    return customers.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) || (c.phone && c.phone.includes(q)),
+    // Words in any order across name and phone; phone numbers match in any format.
+    return smartFilter(
+      customers,
+      search,
+      (c) => [c.name, ...phoneFields(c.phone)],
+      (c) => c.name,
     );
   }, [customers, search]);
 
@@ -42,6 +49,14 @@ export default function CustomersPage() {
           shopId={shopId}
           userId={user.id}
           onClose={() => setCollectTarget(null)}
+        />
+      )}
+
+      {deleteTarget && shopId && (
+        <DeleteCustomerModal
+          customer={deleteTarget}
+          shopId={shopId}
+          onClose={() => setDeleteTarget(null)}
         />
       )}
 
@@ -90,6 +105,7 @@ export default function CustomersPage() {
         isError={isError}
         search={search}
         onCollect={setCollectTarget}
+        onDelete={canDeleteCustomers ? setDeleteTarget : undefined}
       />
     </div>
   );

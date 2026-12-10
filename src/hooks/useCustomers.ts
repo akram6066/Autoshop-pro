@@ -2,13 +2,15 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
+import { isDefinitiveRefusal } from "@/lib/api/refusal";
 import { enqueue } from "@/lib/sync/queue";
 import {
   customerSchema,
+  customerReturnSchema,
   paymentSchema,
   parseOrThrow,
 } from "@/lib/validations/domain";
-import type { Customer } from "@/types/app";
+import type { Customer, CustomerReturnInput } from "@/types/app";
 import type { Json } from "@/types/database";
 
 // ─── Query Keys ───────────────────────────────────────────────────────────────
@@ -20,6 +22,8 @@ export const customerKeys = {
     ["customer-sales", shopId, id] as const,
   payments: (shopId: string, id: string) =>
     ["customer-payments", shopId, id] as const,
+  returns: (shopId: string, id: string) =>
+    ["customer-returns", shopId, id] as const,
 };
 
 // ─── Queries ──────────────────────────────────────────────────────────────────
@@ -112,6 +116,7 @@ interface CustomerSaleRow {
   amount_paid: number;
   payment_method: string;
   created_at: string;
+  status?: string | null;
 }
 
 export function useCustomerSales(shopId: string | null, customerId: string) {
@@ -123,7 +128,9 @@ export function useCustomerSales(shopId: string | null, customerId: string) {
     queryFn: async (): Promise<CustomerSaleRow[]> => {
       const { data, error } = await supabase
         .from("sales")
-        .select("id, total_amount, amount_paid, payment_method, created_at")
+        .select(
+          "id, total_amount, amount_paid, payment_method, created_at, status",
+        )
         .eq("customer_id", customerId)
         .eq("shop_id", shopId!)
         .order("created_at", { ascending: false })
@@ -160,6 +167,138 @@ export function useCustomerPayments(shopId: string | null, customerId: string) {
       return (data ?? []) as CustomerPaymentRow[];
     },
     enabled: !!shopId && !!customerId,
+  });
+}
+
+export interface CustomerReturnRow {
+  id: string;
+  shop_id: string;
+  customer_id: string | null;
+  sale_id: string | null;
+  sale_item_id: string | null;
+  /** NULL once the product has been hard-deleted (history is kept). */
+  product_id: string | null;
+  variant_id: string | null;
+  room_id: string | null;
+  quantity: number;
+  unit_price: number;
+  refund_amount: number;
+  refund_method: string;
+  reason: string | null;
+  created_at: string;
+  product_name: string;
+  sku: string | null;
+  variant_size: string | null;
+  room_name: string | null;
+}
+
+export function useCustomerReturns(shopId: string | null, customerId: string) {
+  const supabase = createClient();
+  return useQuery({
+    queryKey: shopId
+      ? customerKeys.returns(shopId, customerId)
+      : ["customer-returns-disabled"],
+    queryFn: async (): Promise<CustomerReturnRow[]> => {
+      const { data, error } = await supabase
+        .from("customer_returns")
+        .select(
+          `id, shop_id, customer_id, sale_id, sale_item_id, product_id, variant_id, room_id, quantity, unit_price, refund_amount, refund_method, reason, created_at, products(name, sku), product_variants(size), rooms(name)`,
+        )
+        .eq("customer_id", customerId)
+        .eq("shop_id", shopId!)
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (error) throw error;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return (data ?? []).map((row: any) => ({
+        id: row.id,
+        shop_id: row.shop_id,
+        customer_id: row.customer_id,
+        sale_id: row.sale_id,
+        sale_item_id: row.sale_item_id,
+        product_id: row.product_id,
+        variant_id: row.variant_id,
+        room_id: row.room_id,
+        quantity: row.quantity,
+        unit_price: Number(row.unit_price),
+        refund_amount: Number(row.refund_amount),
+        refund_method: row.refund_method,
+        reason: row.reason,
+        created_at: row.created_at,
+        product_name: row.products?.name ?? "Product",
+        sku: row.products?.sku ?? null,
+        variant_size: row.product_variants?.size ?? null,
+        room_name: row.rooms?.name ?? null,
+      }));
+    },
+    enabled: !!shopId && !!customerId,
+  });
+}
+
+export interface SaleItemForReturn {
+  id: string;
+  sale_id: string;
+  product_id: string;
+  variant_id: string | null;
+  quantity: number;
+  unit_price: number;
+  product_name: string;
+  sku: string | null;
+  size: string | null;
+  room_id: string | null;
+  already_returned_qty: number;
+}
+
+export function useSaleItemsForReturn(saleId: string | null) {
+  const supabase = createClient();
+  return useQuery({
+    queryKey: saleId
+      ? ["sale-items-for-return", saleId]
+      : ["sale-items-for-return-disabled"],
+    queryFn: async (): Promise<SaleItemForReturn[]> => {
+      const [itemsRes, returnsRes] = await Promise.all([
+        supabase
+          .from("sale_items")
+          .select(
+            `id, sale_id, product_id, variant_id, quantity, unit_price, products(id, name, sku, room_id), product_variants(id, size, sku)`,
+          )
+          .eq("sale_id", saleId!),
+        supabase
+          .from("customer_returns")
+          .select("sale_item_id, quantity")
+          .eq("sale_id", saleId!),
+      ]);
+
+      if (itemsRes.error) throw itemsRes.error;
+
+      const returnedByItem = new Map<string, number>();
+      if (returnsRes.data) {
+        for (const ret of returnsRes.data) {
+          if (ret.sale_item_id) {
+            returnedByItem.set(
+              ret.sale_item_id,
+              (returnedByItem.get(ret.sale_item_id) ?? 0) + ret.quantity,
+            );
+          }
+        }
+      }
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return (itemsRes.data ?? []).map((item: any) => ({
+        id: item.id,
+        sale_id: item.sale_id,
+        product_id: item.product_id,
+        variant_id: item.variant_id,
+        quantity: item.quantity,
+        unit_price: Number(item.unit_price),
+        product_name: item.products?.name ?? "Product",
+        sku: item.product_variants?.sku || item.products?.sku || null,
+        size: item.product_variants?.size || null,
+        room_id: item.products?.room_id || null,
+        already_returned_qty: returnedByItem.get(item.id) ?? 0,
+      }));
+    },
+    enabled: !!saleId,
   });
 }
 
@@ -285,11 +424,31 @@ export function useRecordCustomerPayment() {
         created_at: new Date().toISOString(),
       };
 
-      const { error } = await supabase.rpc("record_customer_payment", {
-        p_payment: payload as unknown as Json,
-      });
+      // The payment id above is the only idempotency guard: a retry (queued or
+      // replayed) carries the SAME id, so credit is never added twice. Only a
+      // DEFINITIVE refusal by the database (invalid amount, wrong shop, ...) is
+      // final and shown. Anything ambiguous (offline, network error, gateway
+      // 502/503/504, timeout, connection loss) may have been applied: it is
+      // queued with this same id, and the server answers the retry idempotently.
+      let rpcError: unknown = null;
+      let definitive = false;
+      try {
+        const { error } = await supabase.rpc("record_customer_payment", {
+          p_payment: payload as unknown as Json,
+        });
+        if (error) {
+          rpcError = error;
+          definitive =
+            !(typeof navigator !== "undefined" && !navigator.onLine) &&
+            isDefinitiveRefusal(error);
+        }
+      } catch (err) {
+        rpcError = err || new Error("Failed to connect to Supabase");
+        definitive = false;
+      }
 
-      if (error) {
+      if (rpcError) {
+        if (definitive) throw rpcError;
         await enqueue(shopId, "RECORD_CUSTOMER_PAYMENT", { payment: payload });
       }
 
@@ -299,8 +458,10 @@ export function useRecordCustomerPayment() {
 
       const existing = await db.customers.get(customerId);
       if (existing) {
+        // Same ledger as the server: balance + payment (debt is negative, so a
+        // payment moves it up; anything above zero is the customer's credit).
         await db.customers.update(customerId, {
-          balance: existing.balance - amount,
+          balance: existing.balance + amount,
         });
       }
     },
@@ -312,6 +473,128 @@ export function useRecordCustomerPayment() {
       qc.invalidateQueries({
         queryKey: customerKeys.payments(shopId, customerId),
       });
+    },
+  });
+}
+
+export function useProcessCustomerReturn() {
+  const qc = useQueryClient();
+  const supabase = createClient();
+
+  return useMutation({
+    mutationFn: async (input: CustomerReturnInput) => {
+      const validated = parseOrThrow(customerReturnSchema, {
+        product_id: input.product_id,
+        variant_id: input.variant_id ?? null,
+        room_id: input.room_id ?? null,
+        quantity: input.quantity,
+        unit_price: input.unit_price,
+        refund_amount: input.refund_amount ?? input.quantity * input.unit_price,
+        refund_method: input.refund_method ?? "credit",
+        reason: input.reason ?? null,
+        sale_id: input.sale_id,
+        sale_item_id: input.sale_item_id,
+        customer_id: input.customer_id ?? null,
+      });
+
+      const returnId = input.id ?? crypto.randomUUID();
+      const payload = {
+        id: returnId,
+        shop_id: input.shop_id,
+        ...validated,
+        device_id: typeof navigator !== "undefined" ? "web-client" : "server",
+      };
+
+      // Queue only when the server could not be reached. A server rejection
+      // (over-return, voided sale, wrong shop, ...) is final: surface it and
+      // leave local stock / credit untouched — same policy as useRecordSale.
+      let rpcError: unknown = null;
+      let isNetworkError = false;
+      try {
+        const { error } = await supabase.rpc("process_customer_return", {
+          p_return: payload as unknown as Json,
+        });
+        if (error) {
+          rpcError = error;
+          isNetworkError =
+            (typeof navigator !== "undefined" && !navigator.onLine) ||
+            /failed to fetch|networkerror|network request failed|load failed/i.test(
+              error.message || "",
+            );
+        }
+      } catch (err) {
+        rpcError = err || new Error("Failed to connect to Supabase");
+        isNetworkError = true;
+      }
+
+      if (rpcError) {
+        if (!isNetworkError) throw rpcError;
+        await enqueue(input.shop_id, "PROCESS_CUSTOMER_RETURN", {
+          return: payload,
+        });
+      }
+
+      // Local state update (Dexie)
+      const { getDb } = await import("@/lib/db/instance");
+      const db = getDb();
+
+      if (
+        input.customer_id &&
+        payload.refund_method === "credit" &&
+        payload.refund_amount
+      ) {
+        const customer = await db.customers.get(input.customer_id);
+        if (customer) {
+          await db.customers.update(input.customer_id, {
+            balance: customer.balance + payload.refund_amount,
+          });
+        }
+      }
+
+      const prod = await db.products.get(input.product_id);
+      if (prod) {
+        await db.products.update(input.product_id, {
+          quantity: prod.quantity + payload.quantity,
+        });
+      }
+
+      if (input.variant_id) {
+        const variant = await db.product_variants.get(input.variant_id);
+        if (variant) {
+          await db.product_variants.update(input.variant_id, {
+            quantity: variant.quantity + payload.quantity,
+          });
+        }
+      }
+
+      return returnId;
+    },
+    onSuccess: (_, input) => {
+      qc.invalidateQueries({ queryKey: customerKeys.all(input.shop_id) });
+      if (input.customer_id) {
+        qc.invalidateQueries({
+          queryKey: customerKeys.detail(input.shop_id, input.customer_id),
+        });
+        qc.invalidateQueries({
+          queryKey: customerKeys.returns(input.shop_id, input.customer_id),
+        });
+        qc.invalidateQueries({
+          queryKey: customerKeys.sales(input.shop_id, input.customer_id),
+        });
+      }
+      if (input.sale_id) {
+        qc.invalidateQueries({
+          queryKey: ["sale-items-for-return", input.sale_id],
+        });
+        qc.invalidateQueries({
+          queryKey: ["sale-items", input.sale_id],
+        });
+      }
+      qc.invalidateQueries({ queryKey: ["inventory-levels"] });
+      qc.invalidateQueries({ queryKey: ["products"] });
+      qc.invalidateQueries({ queryKey: ["product-timeline"] });
+      qc.invalidateQueries({ queryKey: ["sales"] });
+      qc.invalidateQueries({ queryKey: ["stock-ledger", input.shop_id] });
     },
   });
 }

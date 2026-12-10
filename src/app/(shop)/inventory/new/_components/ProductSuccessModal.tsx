@@ -9,6 +9,7 @@ interface Props {
     name: string;
     category: string;
     price: number;
+    maxPrice?: number;
     quantity: number;
     sku: string;
     size?: string | null;
@@ -161,7 +162,10 @@ export function ProductSuccessModal({
                   className="font-bold text-sm"
                   style={{ color: "var(--color-brand-600)" }}
                 >
-                  {formatCurrency(product.price)}
+                  {product.maxPrice !== undefined &&
+                  product.maxPrice > product.price
+                    ? `${formatCurrency(product.price)} – ${formatCurrency(product.maxPrice)}`
+                    : formatCurrency(product.price)}
                 </span>
               </div>
               <div>

@@ -8,13 +8,17 @@ import {
   useCustomer,
   useCustomerSales,
   useCustomerPayments,
+  useCustomerReturns,
   useUpdateCustomer,
-  useDeleteCustomer,
+  type CustomerReturnRow,
 } from "@/hooks/useCustomers";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 import { PAYMENT_METHOD_LABELS, type PaymentMethod } from "@/types/app";
 import { friendlyError } from "@/lib/api/errors";
 import { CollectDebtModal } from "@/components/customers/CollectDebtModal";
+import { useCan } from "@/hooks/useCan";
+import { DeleteCustomerModal } from "@/components/customers/DeleteCustomerModal";
+import { CustomerReturnModal } from "@/components/customers/CustomerReturnModal";
 import type { Customer } from "@/types/app";
 import type {
   CustomerSaleRow as CustomerSale,
@@ -22,13 +26,6 @@ import type {
 } from "@/hooks/useCustomers";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-
-interface DeleteDialogProps {
-  customerName: string;
-  isPending: boolean;
-  onConfirm: () => void;
-  onCancel: () => void;
-}
 
 interface EditFormProps {
   shopId: string;
@@ -43,11 +40,15 @@ interface CustomerHeaderProps {
   editing: boolean;
   onEdit: () => void;
   onDelete: () => void;
+  canDelete: boolean;
+  canReturn: boolean;
+  onReturnProduct: () => void;
 }
 
 interface MetricCardsProps {
   customer: Customer;
   salesCount: number;
+  returnsCount: number;
 }
 
 interface CollectBannerProps {
@@ -57,77 +58,16 @@ interface CollectBannerProps {
 
 interface SalesHistoryProps {
   sales: CustomerSale[];
+  /** Omitted when the member may not process returns: the button is not shown. */
+  onReturnSale?: (saleId: string) => void;
 }
 
 interface PaymentHistoryProps {
   payments: CustomerPayment[];
 }
 
-// ─── Delete Confirmation Dialog ───────────────────────────────────────────────
-
-function DeleteDialog({
-  customerName,
-  isPending,
-  onConfirm,
-  onCancel,
-}: DeleteDialogProps) {
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Confirm customer deletion"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
-      style={{ background: "rgba(0,0,0,0.6)" }}
-      onClick={onCancel}
-    >
-      <div
-        className="w-full max-w-sm p-6 rounded-2xl"
-        style={{
-          background: "var(--color-popup-bg, #ffffff)",
-          border: "1px solid var(--color-border)",
-          boxShadow: "var(--color-popup-shadow, 0 8px 32px rgba(0,0,0,0.18))",
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2
-          className="text-lg font-semibold mb-2"
-          style={{ color: "var(--color-ink-primary)" }}
-        >
-          Delete customer?
-        </h2>
-        <p
-          className="text-sm mb-6"
-          style={{ color: "var(--color-ink-secondary)" }}
-        >
-          <strong>{customerName}</strong> and all their payment records will be
-          permanently removed. This cannot be undone.
-        </p>
-        <div className="flex gap-3">
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={isPending}
-            className="btn btn-sm flex-1"
-            style={{
-              background: "var(--color-danger)",
-              color: "#fff",
-              opacity: isPending ? 0.7 : 1,
-            }}
-          >
-            {isPending ? "Deleting…" : "Delete"}
-          </button>
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={isPending}
-            className="btn btn-secondary btn-sm flex-1"
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+interface ReturnsHistoryProps {
+  returns: CustomerReturnRow[];
 }
 
 // ─── Edit Form ────────────────────────────────────────────────────────────────
@@ -213,6 +153,9 @@ function CustomerHeader({
   editing,
   onEdit,
   onDelete,
+  canDelete,
+  canReturn,
+  onReturnProduct,
 }: CustomerHeaderProps) {
   const initials = customer.name
     .split(" ")
@@ -259,7 +202,31 @@ function CustomerHeader({
 
       {/* Actions */}
       {!editing && (
-        <div className="flex gap-2 flex-shrink-0">
+        <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
+          {canReturn && (
+            <button
+              type="button"
+              onClick={onReturnProduct}
+              className="btn btn-secondary btn-sm flex items-center gap-1.5"
+              title="Return a product to inventory"
+            >
+              <svg
+                width="14"
+                height="14"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="2"
+                  d="M3 10h10a5 5 0 015 5v2M3 10l6-6M3 10l6 6"
+                />
+              </svg>
+              Return product
+            </button>
+          )}
           <button
             type="button"
             onClick={onEdit}
@@ -267,18 +234,20 @@ function CustomerHeader({
           >
             Edit
           </button>
-          <button
-            type="button"
-            onClick={onDelete}
-            className="btn btn-sm"
-            style={{
-              color: "var(--color-danger)",
-              border: "1px solid var(--color-danger)",
-              background: "transparent",
-            }}
-          >
-            Delete
-          </button>
+          {canDelete && (
+            <button
+              type="button"
+              onClick={onDelete}
+              className="btn btn-sm"
+              style={{
+                color: "var(--color-danger)",
+                border: "1px solid var(--color-danger)",
+                background: "transparent",
+              }}
+            >
+              Delete
+            </button>
+          )}
         </div>
       )}
     </header>
@@ -287,7 +256,7 @@ function CustomerHeader({
 
 // ─── Metric Cards ─────────────────────────────────────────────────────────────
 
-function MetricCards({ customer, salesCount }: MetricCardsProps) {
+function MetricCards({ customer, salesCount, returnsCount }: MetricCardsProps) {
   const isInDebt = customer.balance < 0;
   const hasCredit = customer.balance > 0;
 
@@ -347,6 +316,24 @@ function MetricCards({ customer, salesCount }: MetricCardsProps) {
           {salesCount === 1 ? "transaction" : "transactions"}
         </p>
       </div>
+
+      {/* Returns count */}
+      {returnsCount > 0 && (
+        <div className="card p-5">
+          <p
+            className="text-xs font-semibold uppercase tracking-wider mb-2"
+            style={{ color: "var(--color-ink-tertiary)" }}
+          >
+            Returns
+          </p>
+          <p className="text-2xl font-bold leading-none mb-1 text-amber-600 dark:text-amber-400">
+            {returnsCount}
+          </p>
+          <p className="text-xs" style={{ color: "var(--color-ink-tertiary)" }}>
+            {returnsCount === 1 ? "item returned" : "items returned"}
+          </p>
+        </div>
+      )}
     </section>
   );
 }
@@ -381,7 +368,7 @@ function CollectBanner({ customer, onCollect }: CollectBannerProps) {
 
 // ─── Sales History ────────────────────────────────────────────────────────────
 
-function SalesHistory({ sales }: SalesHistoryProps) {
+function SalesHistory({ sales, onReturnSale }: SalesHistoryProps) {
   return (
     <section
       aria-label="Sales history"
@@ -427,7 +414,7 @@ function SalesHistory({ sales }: SalesHistoryProps) {
         </div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="table-auto-shop" style={{ minWidth: 420 }}>
+          <table className="table-auto-shop" style={{ minWidth: 460 }}>
             <thead>
               <tr>
                 <th>Date</th>
@@ -435,13 +422,18 @@ function SalesHistory({ sales }: SalesHistoryProps) {
                 <th style={{ textAlign: "right" }}>Total</th>
                 <th style={{ textAlign: "right" }}>Paid</th>
                 <th style={{ textAlign: "right" }}>Debt</th>
+                <th style={{ textAlign: "right" }}>Action</th>
               </tr>
             </thead>
             <tbody>
               {sales.map((s) => {
-                const debt = s.total_amount - s.amount_paid;
+                const isVoided = s.status === "voided";
+                const debt = isVoided ? 0 : s.total_amount - s.amount_paid;
                 return (
-                  <tr key={s.id}>
+                  <tr
+                    key={s.id}
+                    style={isVoided ? { opacity: 0.6 } : undefined}
+                  >
                     <td
                       style={{
                         fontSize: 12,
@@ -456,8 +448,25 @@ function SalesHistory({ sales }: SalesHistoryProps) {
                           s.payment_method as PaymentMethod
                         ] ?? s.payment_method}
                       </span>
+                      {isVoided && (
+                        <span
+                          className="badge"
+                          style={{
+                            marginLeft: 6,
+                            color: "var(--color-danger)",
+                          }}
+                        >
+                          VOID
+                        </span>
+                      )}
                     </td>
-                    <td style={{ textAlign: "right", fontWeight: 500 }}>
+                    <td
+                      style={{
+                        textAlign: "right",
+                        fontWeight: 500,
+                        textDecoration: isVoided ? "line-through" : undefined,
+                      }}
+                    >
                       {formatCurrency(s.total_amount)}
                     </td>
                     <td
@@ -479,6 +488,28 @@ function SalesHistory({ sales }: SalesHistoryProps) {
                     >
                       {debt > 0 ? formatCurrency(debt) : "—"}
                     </td>
+                    <td style={{ textAlign: "right" }}>
+                      {isVoided || !onReturnSale ? (
+                        <span
+                          style={{
+                            fontSize: 12,
+                            color: "var(--color-ink-tertiary)",
+                          }}
+                        >
+                          —
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onReturnSale(s.id)}
+                          className="btn btn-secondary btn-sm"
+                          style={{ fontSize: 12, padding: "3px 8px" }}
+                          title="Return items from this sale"
+                        >
+                          Return item
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
@@ -486,6 +517,119 @@ function SalesHistory({ sales }: SalesHistoryProps) {
           </table>
         </div>
       )}
+    </section>
+  );
+}
+
+// ─── Returns History ──────────────────────────────────────────────────────────
+
+function ReturnsHistory({ returns }: ReturnsHistoryProps) {
+  if (returns.length === 0) return null;
+
+  return (
+    <section
+      aria-label="Returns history"
+      className="card mb-6 overflow-hidden animate-fade-in-up"
+    >
+      <div
+        className="px-5 py-4 flex items-center justify-between"
+        style={{ borderBottom: "1px solid var(--color-border)" }}
+      >
+        <div>
+          <h2
+            className="font-semibold text-sm"
+            style={{ color: "var(--color-ink-primary)" }}
+          >
+            Returns & Restocked History
+          </h2>
+          <p className="text-xs" style={{ color: "var(--color-ink-tertiary)" }}>
+            Products returned by customer and added back to inventory
+          </p>
+        </div>
+        <span
+          className="text-xs px-2 py-0.5 rounded-full font-semibold"
+          style={{
+            background: "var(--color-surface-2)",
+            color: "var(--color-ink-secondary)",
+          }}
+        >
+          {returns.length} {returns.length === 1 ? "return" : "returns"}
+        </span>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="table-auto-shop">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Product Returned</th>
+              <th>Qty Restocked</th>
+              <th>Location</th>
+              <th>Reason</th>
+              <th style={{ textAlign: "right" }}>Settlement</th>
+            </tr>
+          </thead>
+          <tbody>
+            {returns.map((ret) => (
+              <tr key={ret.id}>
+                <td
+                  style={{ fontSize: 12, color: "var(--color-ink-tertiary)" }}
+                >
+                  {formatDate(ret.created_at)}
+                </td>
+                <td>
+                  <p
+                    className="font-medium text-sm leading-tight"
+                    style={{ color: "var(--color-ink-primary)" }}
+                  >
+                    {ret.product_name}
+                  </p>
+                  {(ret.variant_size || ret.sku) && (
+                    <p
+                      className="text-xs"
+                      style={{ color: "var(--color-ink-tertiary)" }}
+                    >
+                      {ret.variant_size ? `Size: ${ret.variant_size} ` : ""}
+                      {ret.sku ? `· SKU: ${ret.sku}` : ""}
+                    </p>
+                  )}
+                </td>
+                <td>
+                  <span className="inline-flex items-center gap-1 font-semibold text-xs px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                    +{ret.quantity} units
+                  </span>
+                </td>
+                <td
+                  style={{ fontSize: 12, color: "var(--color-ink-secondary)" }}
+                >
+                  {ret.room_name || "Primary room"}
+                </td>
+                <td
+                  style={{ fontSize: 12, color: "var(--color-ink-tertiary)" }}
+                >
+                  {ret.reason || "—"}
+                </td>
+                <td style={{ textAlign: "right" }}>
+                  <span
+                    className="font-semibold text-sm"
+                    style={{ color: "var(--color-success)" }}
+                  >
+                    {formatCurrency(ret.refund_amount)}
+                  </span>
+                  <p
+                    className="text-[11px]"
+                    style={{ color: "var(--color-ink-tertiary)" }}
+                  >
+                    {ret.refund_method === "credit"
+                      ? "Store credit"
+                      : ret.refund_method}
+                  </p>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }
@@ -630,18 +774,15 @@ export default function CustomerDetailPage({
   const { data: customer, isLoading } = useCustomer(shopId, id);
   const { data: sales = [] } = useCustomerSales(shopId, id);
   const { data: payments = [] } = useCustomerPayments(shopId, id);
-  const { mutateAsync: deleteCustomer, isPending: isDeleting } =
-    useDeleteCustomer();
+  const { data: returns = [] } = useCustomerReturns(shopId, id);
 
   const [editing, setEditing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const canDeleteCustomer = useCan("delete_customers");
+  const canReturn = useCan("process_returns");
   const [collectOpen, setCollectOpen] = useState(false);
-
-  async function handleDelete() {
-    if (!shopId) return;
-    await deleteCustomer({ shopId, customerId: id });
-    router.replace("/customers");
-  }
+  const [returnModalOpen, setReturnModalOpen] = useState(false);
+  const [returnSaleId, setReturnSaleId] = useState<string | null>(null);
 
   if (isLoading) return <CustomerSkeleton />;
 
@@ -658,12 +799,12 @@ export default function CustomerDetailPage({
   return (
     <div className="w-full">
       {/* Delete confirmation modal */}
-      {confirmingDelete && (
-        <DeleteDialog
-          customerName={customer.name}
-          isPending={isDeleting}
-          onConfirm={handleDelete}
-          onCancel={() => setConfirmingDelete(false)}
+      {confirmingDelete && shopId && (
+        <DeleteCustomerModal
+          customer={customer}
+          shopId={shopId}
+          onClose={() => setConfirmingDelete(false)}
+          onDeleted={() => router.replace("/customers")}
         />
       )}
 
@@ -674,6 +815,20 @@ export default function CustomerDetailPage({
           shopId={shopId}
           userId={user.id}
           onClose={() => setCollectOpen(false)}
+        />
+      )}
+
+      {/* Customer return modal */}
+      {returnModalOpen && shopId && (
+        <CustomerReturnModal
+          customer={customer}
+          shopId={shopId}
+          sales={sales}
+          preselectedSaleId={returnSaleId}
+          onClose={() => {
+            setReturnModalOpen(false);
+            setReturnSaleId(null);
+          }}
         />
       )}
 
@@ -707,11 +862,21 @@ export default function CustomerDetailPage({
         editing={editing}
         onEdit={() => setEditing(true)}
         onDelete={() => setConfirmingDelete(true)}
+        canDelete={canDeleteCustomer}
+        canReturn={canReturn}
+        onReturnProduct={() => {
+          setReturnSaleId(null);
+          setReturnModalOpen(true);
+        }}
       />
 
       {/* Metric cards */}
       {!editing && (
-        <MetricCards customer={customer} salesCount={sales.length} />
+        <MetricCards
+          customer={customer}
+          salesCount={sales.filter((s) => s.status !== "voided").length}
+          returnsCount={returns.length}
+        />
       )}
 
       {/* Edit form */}
@@ -744,7 +909,18 @@ export default function CustomerDetailPage({
       {/* History sections */}
       {!editing && (
         <>
-          <SalesHistory sales={sales} />
+          <SalesHistory
+            sales={sales}
+            onReturnSale={
+              canReturn
+                ? (saleId) => {
+                    setReturnSaleId(saleId);
+                    setReturnModalOpen(true);
+                  }
+                : undefined
+            }
+          />
+          <ReturnsHistory returns={returns} />
           <PaymentHistory payments={payments} />
         </>
       )}

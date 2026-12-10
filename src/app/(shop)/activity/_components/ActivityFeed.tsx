@@ -163,7 +163,10 @@ export function ActivityFeed({
                   style={{ color: "var(--color-ink-ghost)" }}
                   title={formatDateTime(event.created_at)}
                 >
-                  {timeAgo(event.created_at)}
+                  {/* Transfers need an exact audit trail, so no "3d ago" */}
+                  {event.type === "TRANSFER"
+                    ? formatDateTime(event.created_at)
+                    : timeAgo(event.created_at)}
                 </span>
               </div>
             </div>

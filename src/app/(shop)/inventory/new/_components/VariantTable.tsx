@@ -1,6 +1,8 @@
 "use client";
 
 import { NumInput } from "./NumInput";
+import { PriceInput } from "./PriceInput";
+import { CostInput } from "./CostInput";
 import { generateSku } from "@/lib/sku";
 
 export interface VariantRow {
@@ -10,6 +12,8 @@ export interface VariantRow {
   quantity: number;
   min_stock: number;
   price: number;
+  /** Optional cost as typed; "" = unknown. Only used for owners. */
+  cost?: string;
 }
 
 interface Props {
@@ -17,6 +21,7 @@ interface Props {
   productName: string;
   category?: string;
   existingSkus?: string[] | Set<string>;
+  canSetCost?: boolean;
   onAddRow: () => void;
   onRemoveRow: (key: string) => void;
   onUpdateRow: (key: string, patch: Partial<Omit<VariantRow, "_key">>) => void;
@@ -27,6 +32,7 @@ export function VariantTable({
   productName,
   category,
   existingSkus,
+  canSetCost = false,
   onAddRow,
   onRemoveRow,
   onUpdateRow,
@@ -45,13 +51,16 @@ export function VariantTable({
     });
   }
 
+  const cols = canSetCost
+    ? "1fr 90px 70px 70px 90px 90px 32px"
+    : "1fr 90px 70px 70px 90px 32px";
   return (
     <div className="space-y-3">
       {/* Desktop header */}
       <div
         className="hidden sm:grid gap-2 text-xs font-medium"
         style={{
-          gridTemplateColumns: "1fr 90px 70px 70px 90px 32px",
+          gridTemplateColumns: cols,
           color: "var(--color-ink-tertiary)",
           paddingBottom: 4,
           borderBottom: "1px solid var(--color-surface-2)",
@@ -62,6 +71,7 @@ export function VariantTable({
         <span>Qty</span>
         <span>Min</span>
         <span>Price (KES)</span>
+        {canSetCost && <span>Cost (opt.)</span>}
         <span />
       </div>
 
@@ -71,7 +81,7 @@ export function VariantTable({
           <div
             className="hidden sm:grid gap-2 items-center"
             style={{
-              gridTemplateColumns: "1fr 90px 70px 70px 90px 32px",
+              gridTemplateColumns: cols,
             }}
           >
             <input
@@ -105,10 +115,17 @@ export function VariantTable({
               value={row.min_stock}
               onChange={(v) => onUpdateRow(row._key, { min_stock: v })}
             />
-            <NumInput
+            <PriceInput
               value={row.price}
               onChange={(v) => onUpdateRow(row._key, { price: v })}
             />
+            {canSetCost && (
+              <CostInput
+                value={row.cost ?? ""}
+                onChange={(v) => onUpdateRow(row._key, { cost: v })}
+                aria-label="Cost price (optional)"
+              />
+            )}
             <button
               type="button"
               onClick={() => onRemoveRow(row._key)}
@@ -215,11 +232,25 @@ export function VariantTable({
                 >
                   Price
                 </label>
-                <NumInput
+                <PriceInput
                   value={row.price}
                   onChange={(v) => onUpdateRow(row._key, { price: v })}
                 />
               </div>
+              {canSetCost && (
+                <div className="col-span-3">
+                  <label
+                    className="block text-xs mb-1"
+                    style={{ color: "var(--color-ink-tertiary)" }}
+                  >
+                    Cost price (optional)
+                  </label>
+                  <CostInput
+                    value={row.cost ?? ""}
+                    onChange={(v) => onUpdateRow(row._key, { cost: v })}
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>

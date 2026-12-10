@@ -1,9 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { adminDb } from "@/lib/admin/db";
-import { initiateStkPush, normalizePhone } from "@/lib/mpesa";
+import { logEvent } from "@/lib/admin/logger";
+import { StkPushError, initiateStkPush, normalizePhone } from "@/lib/mpesa";
 import { enforceRateLimit } from "@/lib/api/rate-limit";
 import { randomUUID } from "crypto";
+import { chargeKes } from "@/lib/subscription/pricing";
+
+/** An unresolved push older than this no longer blocks a new one. */
+const UNRESOLVED_PUSH_MINUTES = 15;
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export async function POST(req: NextRequest) {
   const supabase = await createServerSupabaseClient();
@@ -21,7 +28,7 @@ export async function POST(req: NextRequest) {
   );
   if (limited) return limited;
 
-  const body = await req.json();
+  const body = await req.json().catch(() => ({}));
   const phone = normalizePhone(body.phone ?? "");
   if (!phone) {
     return NextResponse.json(
@@ -61,59 +68,124 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Plan not found" }, { status: 400 });
 
   const isAnnual = billingCycle === "annual";
-  const amountKes = isAnnual
-    ? Math.round(
-        plan.price_kes * (1 - (plan.annual_discount_pct ?? 20) / 100) * 12,
-      )
-    : plan.price_kes;
+  const amountKes = chargeKes(
+    plan.price_kes,
+    plan.annual_discount_pct,
+    billingCycle,
+  );
 
-  // ── Insert the pending payment record BEFORE initiating the STK push. ───────
-  // If the insert fails we abort immediately — no charge, no orphaned payment.
-  // If the STK push later fails after a successful insert, the record stays
-  // in 'pending' state and can be retried; the user is never charged because
-  // Daraja only settles on the callback which requires the record to exist.
-  const checkoutRequestId = randomUUID(); // placeholder; overwritten on success
-  const { error: insertError } = await db.from("mpesa_payments").insert({
-    user_id: user.id,
-    subscription_id: sub.id,
-    checkout_request_id: checkoutRequestId,
-    amount_kes: amountKes,
-    phone_number: phone,
-    status: "pending",
-    target_plan_name: requestedPlan,
-    billing_cycle: billingCycle,
-  });
+  // An earlier push that never got an answer must not block this user forever:
+  // expire the stale ones first (the database keeps at most ONE unresolved push
+  // per user, which is what stops a retry from sending a second prompt).
+  await db
+    .rpc("expire_unresolved_mpesa_pushes", {
+      p_user_id: user.id,
+      p_minutes: UNRESOLVED_PUSH_MINUTES,
+    })
+    .then(
+      () => undefined,
+      () => undefined,
+    );
 
-  if (insertError) {
+  // ── Record the payment BEFORE the STK push. ─────────────────────────────────
+  // push_state 'initiating' = "the request has not been answered yet". If the
+  // insert fails we abort: no charge, no orphaned payment. The placeholder
+  // checkout id is replaced by Daraja's real one once it answers; if that never
+  // happens, a verified callback is still matched to this row by amount+phone.
+  const placeholderId = randomUUID();
+  const { data: inserted, error: insertError } = await db
+    .from("mpesa_payments")
+    .insert({
+      user_id: user.id,
+      subscription_id: sub.id,
+      checkout_request_id: placeholderId,
+      amount_kes: amountKes,
+      phone_number: phone,
+      status: "pending",
+      push_state: "initiating",
+      target_plan_name: requestedPlan,
+      billing_cycle: billingCycle,
+    })
+    .select("id")
+    .single();
+
+  if (insertError || !inserted) {
+    if (insertError?.code === "23505") {
+      // uq_mpesa_one_unresolved_push_per_user: a push is already in flight.
+      return NextResponse.json(
+        {
+          error:
+            "A payment request is already in progress. Complete the M-Pesa prompt on your phone, or wait a few minutes before trying again.",
+          code: "payment_in_progress",
+        },
+        { status: 409 },
+      );
+    }
     console.error(
       "[mpesa/initiate] payment record insert failed:",
-      insertError,
+      insertError?.code,
     );
     return NextResponse.json(
       { error: "Could not create payment record. Try again." },
       { status: 500 },
     );
   }
+  const paymentId = inserted.id as string;
 
-  // Initiate M-Pesa STK push
+  // ── Ask Daraja to send the prompt. ──────────────────────────────────────────
   let result;
   try {
     result = await initiateStkPush({
       phone,
       amountKes: amountKes,
-      accountRef: "AutoShopPro",
+      accountRef: "Kazivida",
       description: `${plan.display_name} - ${isAnnual ? "annual" : "monthly"}`,
     });
   } catch (err: unknown) {
-    // STK push failed — update the pre-inserted record to 'failed' so it
-    // doesn't linger as a phantom 'pending' record.
+    const kind = err instanceof StkPushError ? err.kind : "ambiguous";
+
+    if (kind === "rejected") {
+      // Daraja refused (or we never sent it): no prompt exists. Safe to fail.
+      await db
+        .from("mpesa_payments")
+        .update({
+          status: "failed",
+          push_state: "rejected",
+          result_desc: "STK push rejected",
+        })
+        .eq("id", paymentId);
+      // The provider's raw message can expose internals: log it, show a safe one.
+      console.error("[subscription/initiate] STK push failed", err);
+      return NextResponse.json(
+        {
+          error:
+            "We could not send the M-Pesa prompt to your phone. Check the number and try again.",
+        },
+        { status: 502 },
+      );
+    }
+
+    // AMBIGUOUS: no usable answer. Daraja may still have sent a prompt, so this
+    // is NOT a failed payment. It stays pending, flagged, and is settled by a
+    // verified callback, the reconcile job, or expiry.
     await db
       .from("mpesa_payments")
-      .update({ status: "failed", result_desc: String(err) })
-      .eq("checkout_request_id", checkoutRequestId);
-
-    const message = err instanceof Error ? err.message : "STK push failed";
-    return NextResponse.json({ error: message }, { status: 502 });
+      .update({ push_state: "ambiguous", result_desc: "push unconfirmed" })
+      .eq("id", paymentId);
+    await logEvent({
+      category: "shop_management",
+      level: "warning",
+      message: `M-Pesa request for payment ${paymentId} could not be confirmed (no usable answer); left pending`,
+      details: { paymentId, userId: user.id },
+    }).catch(console.error);
+    return NextResponse.json(
+      {
+        code: "request_unconfirmed",
+        message:
+          "We could not confirm that the M-Pesa request was sent. If a prompt appears on your phone, approve it and your plan will activate automatically. Please wait a few minutes before trying again.",
+      },
+      { status: 202 },
+    );
   }
 
   if (result.responseCode !== "0") {
@@ -121,9 +193,10 @@ export async function POST(req: NextRequest) {
       .from("mpesa_payments")
       .update({
         status: "failed",
+        push_state: "rejected",
         result_desc: "Non-zero Daraja response code",
       })
-      .eq("checkout_request_id", checkoutRequestId);
+      .eq("id", paymentId);
 
     return NextResponse.json(
       { error: "M-Pesa request failed. Try again." },
@@ -131,15 +204,36 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Update the record with Daraja's real checkout_request_id and merchant_request_id.
-  // The callback uses checkout_request_id to find this row.
-  await db
-    .from("mpesa_payments")
-    .update({
-      checkout_request_id: result.checkoutRequestId,
-      merchant_request_id: result.merchantRequestId,
-    })
-    .eq("checkout_request_id", checkoutRequestId);
+  // ── Daraja accepted. Store the real ids so the callback can find the row. ───
+  // Checked and retried: a silently lost update used to leave the payment
+  // unmatchable. If it still fails the row stays 'initiating' and a verified
+  // callback is matched to it by amount and phone.
+  let persisted = false;
+  for (let attempt = 0; attempt < 3 && !persisted; attempt++) {
+    if (attempt > 0) await sleep(300 * attempt);
+    const { data: updated, error: idError } = await db
+      .from("mpesa_payments")
+      .update({
+        checkout_request_id: result.checkoutRequestId,
+        merchant_request_id: result.merchantRequestId,
+        push_state: "accepted",
+      })
+      .eq("id", paymentId)
+      .select("id");
+    persisted = !idError && (updated?.length ?? 0) === 1;
+  }
+  if (!persisted) {
+    await logEvent({
+      category: "shop_management",
+      level: "error",
+      message: `RECONCILE REQUIRED: M-Pesa push accepted for payment ${paymentId} but its checkout id could not be stored`,
+      details: {
+        paymentId,
+        userId: user.id,
+        checkoutRequestId: result.checkoutRequestId,
+      },
+    }).catch(console.error);
+  }
 
   return NextResponse.json({
     checkoutRequestId: result.checkoutRequestId,

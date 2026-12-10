@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ROOT_DOMAIN } from "@/lib/site";
 import { PolicySection, P, Ul } from "../../_components/PolicySection";
 import { PolicyFooter } from "../../_components/PolicyFooter";
 
@@ -7,17 +8,16 @@ export function PrivacyContent({ effectiveDate }: { effectiveDate: string }) {
     <>
       <PolicySection title="1. Introduction">
         <P>
-          AutoShop Pro (&ldquo;we&rdquo;, &ldquo;our&rdquo;, or
-          &ldquo;us&rdquo;) operates the AutoShop Pro platform — an
-          offline-first inventory management and point-of-sale system for
-          automotive parts shops across East Africa. This Privacy Policy
-          explains what data we collect, how we use it, and your rights
-          regarding that data.
+          Kazivida (&ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;us&rdquo;)
+          operates the Kazivida platform — an offline-first inventory management
+          and point-of-sale system for automotive parts shops across East
+          Africa. This Privacy Policy explains what data we collect, how we use
+          it, and your rights regarding that data.
         </P>
         <P>
-          By using AutoShop Pro you agree to the collection and use of
-          information as described in this policy. If you do not agree, please
-          stop using the service.
+          By using Kazivida you agree to the collection and use of information
+          as described in this policy. If you do not agree, please stop using
+          the service.
         </P>
       </PolicySection>
 
@@ -28,7 +28,7 @@ export function PrivacyContent({ effectiveDate }: { effectiveDate: string }) {
           optional address.
         </P>
         <P>
-          <strong>Business data:</strong> Data you enter into AutoShop Pro —
+          <strong>Business data:</strong> Data you enter into Kazivida —
           inventory items, sales records, customer names and phone numbers,
           purchase orders, staff members — is stored on our servers so it can
           sync across your devices.
@@ -49,7 +49,7 @@ export function PrivacyContent({ effectiveDate }: { effectiveDate: string }) {
 
       <PolicySection title="3. How We Use Your Data">
         <Ul>
-          <li>To operate and deliver the AutoShop Pro service.</li>
+          <li>To operate and deliver the Kazivida service.</li>
           <li>
             To sync your data across devices and restore it when you log in.
           </li>
@@ -79,7 +79,7 @@ export function PrivacyContent({ effectiveDate }: { effectiveDate: string }) {
         </P>
         <P>
           Data may be processed in the United States or European Union where
-          these providers operate. By using AutoShop Pro you consent to this
+          these providers operate. By using Kazivida you consent to this
           transfer.
         </P>
       </PolicySection>
@@ -159,17 +159,17 @@ export function PrivacyContent({ effectiveDate }: { effectiveDate: string }) {
 
       <PolicySection title="8. Cookies">
         <P>
-          AutoShop Pro uses a single session cookie set by Supabase Auth to keep
-          you logged in. We do not use advertising cookies, analytics cookies,
-          or third-party tracking cookies. You can clear this cookie by logging
+          Kazivida uses a single session cookie set by Supabase Auth to keep you
+          logged in. We do not use advertising cookies, analytics cookies, or
+          third-party tracking cookies. You can clear this cookie by logging
           out.
         </P>
       </PolicySection>
 
       <PolicySection title="9. Children">
         <P>
-          AutoShop Pro is a business tool intended for users aged 16 and older.
-          We do not knowingly collect personal data from anyone under 16. If you
+          Kazivida is a business tool intended for users aged 16 and older. We
+          do not knowingly collect personal data from anyone under 16. If you
           believe a minor has created an account, contact us and we will delete
           it promptly.
         </P>
@@ -179,9 +179,8 @@ export function PrivacyContent({ effectiveDate }: { effectiveDate: string }) {
         <P>
           We may update this Privacy Policy from time to time. When we do, we
           will update the effective date at the top of this page and, for
-          material changes, notify you by email. Continued use of AutoShop Pro
-          after the changes take effect constitutes acceptance of the new
-          policy.
+          material changes, notify you by email. Continued use of Kazivida after
+          the changes take effect constitutes acceptance of the new policy.
         </P>
       </PolicySection>
 
@@ -202,7 +201,7 @@ export function PrivacyContent({ effectiveDate }: { effectiveDate: string }) {
           <li>
             Contact form:{" "}
             <Link href="/contact" style={{ color: "var(--color-brand-600)" }}>
-              autoshoppro.com/contact
+              {ROOT_DOMAIN}/contact
             </Link>
           </li>
         </Ul>

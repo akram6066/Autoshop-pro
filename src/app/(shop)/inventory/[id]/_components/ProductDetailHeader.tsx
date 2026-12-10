@@ -9,7 +9,10 @@ interface ProductDetailHeaderProps {
   isEditing: boolean;
   activeTab: string;
   onOpenRestock: () => void;
+  onOpenAdjust: () => void;
   onOpenTransfer: () => void;
+  /** Hide Adjust and Transfer for a member without the stock-adjustment permission. */
+  canAdjustStock?: boolean;
   onStartEditing: () => void;
   onOpenArchive: () => void;
   onOpenDelete: () => void;
@@ -22,7 +25,9 @@ export function ProductDetailHeader({
   isEditing,
   activeTab,
   onOpenRestock,
+  onOpenAdjust,
   onOpenTransfer,
+  canAdjustStock = true,
   onStartEditing,
   onOpenArchive,
   onOpenDelete,
@@ -78,13 +83,24 @@ export function ProductDetailHeader({
           >
             📦 Restock
           </button>
-          <button
-            type="button"
-            onClick={onOpenTransfer}
-            className="btn btn-secondary btn-sm"
-          >
-            ↔ Transfer
-          </button>
+          {canAdjustStock && (
+            <button
+              type="button"
+              onClick={onOpenAdjust}
+              className="btn btn-secondary btn-sm"
+            >
+              ⚖ Adjust
+            </button>
+          )}
+          {canAdjustStock && (
+            <button
+              type="button"
+              onClick={onOpenTransfer}
+              className="btn btn-secondary btn-sm"
+            >
+              ↔ Transfer
+            </button>
+          )}
 
           {!isEditing && activeTab === "overview" && (
             <button

@@ -2,9 +2,10 @@ import { redirect } from "next/navigation";
 import Image from "next/image";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { adminDb } from "@/lib/admin/db";
+import { SELF_SERVICE_PLANS } from "@/lib/plans";
 import { PlanCards } from "./_components/PlanCards";
 
-export const metadata = { title: "Choose your plan — AutoShop Pro" };
+export const metadata = { title: "Choose your plan — Kazivida" };
 
 export default async function ChoosePlanPage({
   searchParams,
@@ -26,7 +27,7 @@ export default async function ChoosePlanPage({
         "name, display_name, price_kes, annual_discount_pct, max_shops, max_products_per_shop, max_staff_per_shop, max_sales_per_month",
       )
       .eq("is_active", true)
-      .in("name", ["trial", "pro", "ultra_pro"])
+      .in("name", [...SELF_SERVICE_PLANS])
       .order("price_kes"),
     db
       .from("app_settings")
@@ -53,20 +54,18 @@ export default async function ChoosePlanPage({
       <div style={{ marginBottom: 40 }}>
         <Image
           src="/logo.svg"
-          alt="AutoShop Pro"
-          width={200}
-          height={46}
-          className="h-8 w-auto dark:hidden"
-          style={{ width: "auto", height: "auto" }}
+          alt="Kazivida"
+          width={218}
+          height={48}
+          className="h-9 w-auto dark:hidden"
           priority
         />
         <Image
           src="/logo-dark.svg"
-          alt="AutoShop Pro"
-          width={200}
-          height={46}
-          className="h-8 w-auto hidden dark:block"
-          style={{ width: "auto", height: "auto" }}
+          alt="Kazivida"
+          width={218}
+          height={48}
+          className="h-9 w-auto hidden dark:block"
           priority
         />
       </div>

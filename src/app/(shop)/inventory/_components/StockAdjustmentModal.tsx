@@ -7,6 +7,18 @@ import { useRooms } from "@/hooks/useRooms";
 import { useRecordInventoryMovement } from "@/hooks/useInventoryMovements";
 import { friendlyError } from "@/lib/api/errors";
 import type { InventoryMovementType } from "@/types/app";
+import {
+  isRecordableMovementType,
+  type RecordableMovementType,
+} from "@/lib/validations/movements";
+
+/** One size (product_variants row) of the product being adjusted. */
+export interface StockAdjustmentSize {
+  id: string;
+  size: string | null;
+  sku?: string | null;
+  quantity: number;
+}
 
 interface StockAdjustmentModalProps {
   product: {
@@ -18,12 +30,18 @@ interface StockAdjustmentModalProps {
     room_id?: string | null;
   };
   variantId?: string | null;
+  /**
+   * The product's sizes. A product that has sizes keeps its stock on them (the
+   * database refuses a movement that names none), so the person must choose the
+   * size being changed before anything is recorded.
+   */
+  variants?: StockAdjustmentSize[];
   defaultType?: InventoryMovementType;
   onClose: () => void;
 }
 
 const MOVEMENT_TYPE_OPTIONS: Array<{
-  value: InventoryMovementType;
+  value: RecordableMovementType;
   label: string;
   icon: string;
   isPositive: boolean;
@@ -51,6 +69,7 @@ const MOVEMENT_TYPE_OPTIONS: Array<{
 export function StockAdjustmentModal({
   product,
   variantId,
+  variants,
   defaultType = "RESTOCK",
   onClose,
 }: StockAdjustmentModalProps) {
@@ -59,8 +78,11 @@ export function StockAdjustmentModal({
   const { mutateAsync: recordMovement, isPending } =
     useRecordInventoryMovement();
 
-  const [movementType, setMovementType] =
-    useState<InventoryMovementType>(defaultType);
+  // Only client-creatable types are ever offered; a system-owned default
+  // (which the database would refuse) falls back to Restock.
+  const [movementType, setMovementType] = useState<RecordableMovementType>(
+    isRecordableMovementType(defaultType) ? defaultType : "RESTOCK",
+  );
   const [quantity, setQuantity] = useState<number | "">("");
   const [locationId, setLocationId] = useState<string>(
     product.room_id || (rooms[0]?.id ?? ""),
@@ -68,27 +90,46 @@ export function StockAdjustmentModal({
   const [reason, setReason] = useState("");
   const [reference, setReference] = useState("");
 
+  // A product with sizes keeps its stock on its sizes: nothing is recorded until
+  // one is chosen, and the figures below are that size's, not the product's total.
+  const hasSizes = (variants?.length ?? 0) > 0;
+  const [pickedSizeId, setPickedSizeId] = useState("");
+  const effectiveVariantId = variantId || pickedSizeId || null;
+  const needsSize = hasSizes && !effectiveVariantId;
+  const selectedSize =
+    variants?.find((v) => v.id === effectiveVariantId) ?? null;
+  const baseQty = selectedSize
+    ? selectedSize.quantity
+    : hasSizes
+      ? 0
+      : product.currentQty;
+
   const currentOption =
     MOVEMENT_TYPE_OPTIONS.find((o) => o.value === movementType) ||
     MOVEMENT_TYPE_OPTIONS[0];
   const isPositive = currentOption.isPositive;
   const numQty = typeof quantity === "number" ? quantity : 0;
   const projectedQty = isPositive
-    ? product.currentQty + numQty
-    : Math.max(0, product.currentQty - numQty);
+    ? baseQty + numQty
+    : Math.max(0, baseQty - numQty);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!shopId) return;
+
+    if (needsSize) {
+      toast.error("Choose which size you are adjusting.");
+      return;
+    }
 
     if (!quantity || quantity <= 0 || !Number.isInteger(quantity)) {
       toast.error("Please enter a valid positive whole number.");
       return;
     }
 
-    if (!isPositive && quantity > product.currentQty) {
+    if (!isPositive && quantity > baseQty) {
       toast.error(
-        `Cannot remove ${quantity} units: current stock is only ${product.currentQty}.`,
+        `Cannot remove ${quantity} units: current stock is only ${baseQty}.`,
       );
       return;
     }
@@ -101,7 +142,7 @@ export function StockAdjustmentModal({
       id: clientMovementId,
       shop_id: shopId,
       product_id: product.id,
-      variant_id: variantId || null,
+      variant_id: effectiveVariantId,
       location_id: targetLocationId,
       movement_type: movementType,
       quantity,
@@ -178,7 +219,7 @@ export function StockAdjustmentModal({
               className="input w-full"
               value={movementType}
               onChange={(e) =>
-                setMovementType(e.target.value as InventoryMovementType)
+                setMovementType(e.target.value as RecordableMovementType)
               }
             >
               {MOVEMENT_TYPE_OPTIONS.map((opt) => (
@@ -188,6 +229,31 @@ export function StockAdjustmentModal({
               ))}
             </select>
           </div>
+
+          {hasSizes && !variantId && (
+            <div>
+              <label
+                htmlFor="adjust-size"
+                className="block text-sm font-medium mb-1.5"
+              >
+                Size *
+              </label>
+              <select
+                id="adjust-size"
+                className="input w-full"
+                required
+                value={pickedSizeId}
+                onChange={(e) => setPickedSizeId(e.target.value)}
+              >
+                <option value="">Choose a size…</option>
+                {(variants ?? []).map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.size || v.sku || "Unnamed size"} ({v.quantity} in stock)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -238,7 +304,7 @@ export function StockAdjustmentModal({
               <span style={{ color: "var(--color-ink-tertiary)" }}>
                 Current Stock:
               </span>{" "}
-              <strong>{product.currentQty}</strong>
+              <strong>{needsSize ? "—" : baseQty}</strong>
             </div>
             <div>
               <span style={{ color: "var(--color-ink-tertiary)" }}>
@@ -258,7 +324,9 @@ export function StockAdjustmentModal({
               <span style={{ color: "var(--color-ink-tertiary)" }}>
                 New Stock:
               </span>{" "}
-              <strong className="text-sm font-semibold">{projectedQty}</strong>
+              <strong className="text-sm font-semibold">
+                {needsSize ? "—" : projectedQty}
+              </strong>
             </div>
           </div>
 
@@ -302,7 +370,12 @@ export function StockAdjustmentModal({
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={isPending || quantity === "" || Number(quantity) <= 0}
+              disabled={
+                isPending ||
+                needsSize ||
+                quantity === "" ||
+                Number(quantity) <= 0
+              }
             >
               {isPending ? "Recording…" : `Confirm ${currentOption.label}`}
             </button>

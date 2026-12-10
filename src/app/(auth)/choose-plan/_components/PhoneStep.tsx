@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { chargeKes, perMonthKes } from "@/lib/subscription/pricing";
 import type { Plan } from "./plan-meta";
 
 function validatePhone(raw: string): boolean {
@@ -29,15 +30,18 @@ export function PhoneStep({
   const [phone, setPhone] = useState("");
   const [error, setError] = useState("");
 
-  const planLabel =
-    plan.name === "ultra_pro" ? "Big Companies" : plan.display_name;
+  const planLabel = plan.display_name;
   const isAnnual = billingCycle === "annual";
-  const discount = plan.annual_discount_pct ?? 20;
-  const displayPrice =
-    isAnnual && plan.price_kes > 0
-      ? Math.round(plan.price_kes * (1 - discount / 100))
-      : plan.price_kes;
-  const totalAmount = isAnnual ? displayPrice * 12 : displayPrice;
+  const displayPrice = perMonthKes(
+    plan.price_kes,
+    plan.annual_discount_pct,
+    billingCycle,
+  );
+  const totalAmount = chargeKes(
+    plan.price_kes,
+    plan.annual_discount_pct,
+    billingCycle,
+  );
   const periodLabel = isAnnual ? "year" : "mo";
   const priceKes = displayPrice.toLocaleString();
 
@@ -225,7 +229,7 @@ export function PhoneStep({
             padding: "13px 0",
             borderRadius: 10,
             border: "none",
-            background: "var(--color-brand-600)",
+            background: "var(--color-brand-500)",
             color: "white",
             fontSize: "0.9375rem",
             fontWeight: 700,
