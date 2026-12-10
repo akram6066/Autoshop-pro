@@ -433,13 +433,14 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
                           : "Choose a shop"
                       }
                       disabled={shops.length === 0}
-                      options={shops.map((s) => ({
-                        value: s.id,
-                        label:
-                          s.id === currentShopId
-                            ? `${s.name} (This Shop)`
-                            : s.name,
-                      }))}
+                      // Stock can only move between locations of the same shop (the database
+                      // refuses a transfer into another shop), so only this shop is offered.
+                      options={shops
+                        .filter((s) => s.id === currentShopId)
+                        .map((s) => ({
+                          value: s.id,
+                          label: `${s.name} (This Shop)`,
+                        }))}
                     />
                   </Field>
 
