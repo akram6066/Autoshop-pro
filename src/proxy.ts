@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { hostKind, resolveHostRedirect } from "@/lib/hosts";
+import { isTransientAuthError } from "@/lib/auth/transientError";
 
 // Routes inside the (shop) group that require an authenticated session.
 // Listed explicitly so new public routes don't accidentally get locked out.
@@ -126,7 +127,16 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     // request — never trusts the client-side session object alone.
     const {
       data: { user },
+      error: userError,
     } = await supabase.auth.getUser();
+
+    // A temporary hiccup of the auth server (a deploy cold start, a maintenance window, a dropped
+    // connection) comes back as { user: null, error } instead of throwing. That is NOT "logged
+    // out": a person who has a session cookie is let through to the shop so its own check (and the
+    // offline cache) can carry on, instead of being thrown to the login page.
+    if (!user && isShop && hasAuthCookie && isTransientAuthError(userError)) {
+      return response;
+    }
 
     if (user) {
       // Authenticated users visiting root or auth pages (login/signup) are
