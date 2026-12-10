@@ -64,7 +64,7 @@ export const PERMISSION_INFO: PermissionInfo[] = [
     key: "adjust_stock",
     label: "Stock adjustments and transfers",
     description:
-      "Correct stock counts, record damage or loss, and move stock between shops.",
+      "Correct stock counts, record damage or loss, and move stock between locations of the shop.",
   },
   {
     key: "process_returns",
