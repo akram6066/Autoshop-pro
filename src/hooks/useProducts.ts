@@ -826,17 +826,10 @@ export function useTransferStock() {
       }
       const input = parsed.data;
 
-      // Transfers are between locations of the CURRENT shop only. The database
-      // enforces this (a forged call is refused there); this stops the attempt
-      // before any request or optimistic local write is made.
-      if (currentShopId && input.destShopId !== currentShopId) {
-        return {
-          status: "error",
-          error: new Error(
-            "Stock can only be transferred between locations of this shop.",
-          ),
-        };
-      }
+      // Who may move stock into ANOTHER shop is decided by the database (the owner of BOTH
+      // shops only; a staff member or a one-shop owner is refused). The modal only offers
+      // the shops the member may use, so there is deliberately no second rule here: a copy
+      // of it in the client once blocked owners who were allowed.
 
       try {
         if (
