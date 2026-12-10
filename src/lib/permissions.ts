@@ -118,6 +118,8 @@ export function canDo(
   }
   if (role === "owner") return true;
   if (role !== "staff") return false;
+  // A view-only member holds no powers (only the reports switch still applies).
+  if (permissions?.read_only === true && key !== "view_reports") return false;
   const v = permissions?.[key];
   return typeof v === "boolean" ? v : PERMISSION_DEFAULTS[key];
 }

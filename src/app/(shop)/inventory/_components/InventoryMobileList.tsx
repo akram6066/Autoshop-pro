@@ -1,5 +1,6 @@
 "use client";
 
+import { useCan } from "@/hooks/useCan";
 import Link from "next/link";
 import { formatCurrency } from "@/lib/utils";
 import type { InventoryLocationRow } from "@/hooks/useInventoryLevels";
@@ -42,6 +43,7 @@ export function InventoryMobileList({
   onRestockClick,
   onShowCustomer,
 }: InventoryMobileListProps) {
+  const canTransfer = useCan("adjust_stock");
   return (
     <div className="sm:hidden space-y-2">
       {rows.map((row) => {
@@ -193,34 +195,36 @@ export function InventoryMobileList({
                 </span>
               </div>
               <div className="flex items-center gap-1 justify-end">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onTransferClick({
-                      id: product.id,
-                      name: product.name,
-                      size: product.size,
-                      sku: product.sku,
-                      room_id: row.roomId ?? product.room_id,
-                    })
-                  }
-                  className="btn btn-ghost btn-sm btn-icon"
-                  title={
-                    row.roomName
-                      ? `Transfer from ${row.roomName}`
-                      : "Transfer Stock"
-                  }
-                >
-                  <svg width="14" height="14" fill="none" viewBox="0 0 24 24">
-                    <path
-                      d="M8 7h12m0 0l-4-4m4 4l-4 4m4 5H4m0 0l4 4m-4-4l4-4"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </button>
+                {canTransfer && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onTransferClick({
+                        id: product.id,
+                        name: product.name,
+                        size: product.size,
+                        sku: product.sku,
+                        room_id: row.roomId ?? product.room_id,
+                      })
+                    }
+                    className="btn btn-ghost btn-sm btn-icon"
+                    title={
+                      row.roomName
+                        ? `Transfer from ${row.roomName}`
+                        : "Transfer Stock"
+                    }
+                  >
+                    <svg width="14" height="14" fill="none" viewBox="0 0 24 24">
+                      <path
+                        d="M8 7h12m0 0l-4-4m4 4l-4 4m4 5H4m0 0l4 4m-4-4l4-4"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() =>

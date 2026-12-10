@@ -56,6 +56,10 @@ AS $$
       p_role = 'staff' AND COALESCE(jsonb_typeof(p_perms -> 'read_only') = 'boolean' AND (p_perms ->> 'read_only')::boolean, false)
     WHEN p_role = 'owner'                                 THEN true
     WHEN NOT (p_perm = ANY (public.staff_permission_keys())) THEN false
+    -- a view-only member holds no powers; only the reports switch still applies
+    WHEN p_perm <> 'view_reports'
+     AND COALESCE(jsonb_typeof(p_perms -> 'read_only') = 'boolean' AND (p_perms ->> 'read_only')::boolean, false)
+                                                          THEN false
     WHEN jsonb_typeof(p_perms -> p_perm) = 'boolean'      THEN (p_perms ->> p_perm)::boolean
     ELSE public.staff_permission_default(p_perm)
   END
@@ -157,5 +161,113 @@ CREATE TRIGGER trg_aa_read_only_guard BEFORE INSERT OR UPDATE OR DELETE ON publi
 DROP TRIGGER IF EXISTS trg_aa_read_only_guard ON public.transfer_items;
 CREATE TRIGGER trg_aa_read_only_guard BEFORE INSERT OR UPDATE OR DELETE ON public.transfer_items
   FOR EACH ROW EXECUTE FUNCTION public.enforce_not_read_only('', 'transfers', 'transfer_id', 'source_shop_id,dest_shop_id');
+
+-- The owner's editor must show and re-save what the owner SET, not the effective value (which
+-- is all-off while a member is view-only), so turning view-only off restores the earlier powers.
+CREATE OR REPLACE FUNCTION public.staff_permission_stored(p_perms jsonb, p_perm text)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+PARALLEL SAFE
+SET search_path = pg_catalog, public
+AS $$
+  SELECT CASE WHEN jsonb_typeof(p_perms -> p_perm) = 'boolean'
+              THEN (p_perms ->> p_perm)::boolean
+              ELSE public.staff_permission_default(p_perm) END
+$$;
+REVOKE ALL ON FUNCTION public.staff_permission_stored(jsonb, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.staff_permission_stored(jsonb, text) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.get_member_permissions(p_shop_id uuid)
+ RETURNS TABLE(user_id uuid, role user_role, permissions jsonb)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $function$
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'Unauthenticated' USING ERRCODE = '42501';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.shop_members m
+                  WHERE m.shop_id = p_shop_id AND m.user_id = auth.uid() AND m.role = 'owner') THEN
+    RAISE EXCEPTION 'Only shop owners can view staff permissions' USING ERRCODE = '42501';
+  END IF;
+
+  RETURN QUERY
+  SELECT sm.user_id,
+         sm.role,
+         (SELECT jsonb_object_agg(k, public.staff_permission_stored(sm.permissions, k))
+            FROM unnest(public.staff_permission_keys()) AS k)
+    FROM public.shop_members sm
+   WHERE sm.shop_id = p_shop_id
+     AND sm.role <> 'owner';
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.set_member_permissions(p_shop_id uuid, p_user_id uuid, p_permissions jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_caller   uuid := auth.uid();
+  v_target   public.user_role;
+  v_current  jsonb;
+  v_new      jsonb;
+  v_key      text;
+  v_value    jsonb;
+BEGIN
+  IF v_caller IS NULL THEN
+    RAISE EXCEPTION 'Unauthenticated' USING ERRCODE = '42501';
+  END IF;
+  IF p_shop_id IS NULL OR p_user_id IS NULL OR p_permissions IS NULL
+     OR jsonb_typeof(p_permissions) <> 'object' THEN
+    RAISE EXCEPTION 'A shop, a member and a permissions object are required' USING ERRCODE = '22023';
+  END IF;
+
+  PERFORM 1 FROM public.shop_members
+   WHERE shop_id = p_shop_id AND user_id = v_caller AND role = 'owner'
+     FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Only shop owners can change staff permissions' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT role, permissions INTO v_target, v_current
+    FROM public.shop_members
+   WHERE shop_id = p_shop_id AND user_id = p_user_id
+     FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'This user is not a member of this shop' USING ERRCODE = 'P0002';
+  END IF;
+  IF v_target = 'owner' THEN
+    RAISE EXCEPTION 'Owners always have every permission' USING ERRCODE = '22023';
+  END IF;
+
+  FOR v_key, v_value IN SELECT * FROM jsonb_each(p_permissions) LOOP
+    IF NOT (v_key = ANY (public.staff_permission_keys())) THEN
+      RAISE EXCEPTION 'Unknown permission: %', left(v_key, 60) USING ERRCODE = '22023';
+    END IF;
+    IF jsonb_typeof(v_value) <> 'boolean' THEN
+      RAISE EXCEPTION 'Permission % must be true or false', v_key USING ERRCODE = '22023';
+    END IF;
+  END LOOP;
+
+  -- Every key, explicit: the value the owner last SET (or the default), overlaid with the request.
+  SELECT jsonb_object_agg(k, COALESCE(p_permissions -> k, to_jsonb(public.staff_permission_stored(v_current, k))))
+    INTO v_new
+    FROM unnest(public.staff_permission_keys()) AS k;
+
+  UPDATE public.shop_members
+     SET permissions = v_new
+   WHERE shop_id = p_shop_id AND user_id = p_user_id;
+
+  INSERT INTO public.audit_logs (shop_id, user_id, event_type, entity_type, entity_id, payload, severity)
+  VALUES (p_shop_id, v_caller, 'MEMBER_PERMISSIONS_CHANGE', 'shop_members', p_user_id,
+          jsonb_build_object('member_id', p_user_id, 'before', v_current, 'after', v_new), 'info');
+
+  RETURN v_new;
+END;
+$function$;
 
 COMMIT;
