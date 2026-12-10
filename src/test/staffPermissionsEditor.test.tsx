@@ -63,6 +63,7 @@ describe("StaffPermissionsEditor", () => {
         process_returns: true,
         delete_customers: true,
         view_reports: true,
+        read_only: false,
       },
     });
   });

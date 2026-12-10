@@ -5,6 +5,12 @@ const f = (message: string, code = "42501") =>
   friendlyError({ message, code }, "fallback");
 
 describe("permission refusals show the real reason", () => {
+  it("a view-only refusal says so instead of the generic permission message", () => {
+    expect(
+      f("This account is view-only. Ask the shop owner to change it."),
+    ).toBe("You have view-only access, so you cannot change anything.");
+  });
+
   it("a missing staff permission names the action and says who can grant it", () => {
     expect(f("You do not have permission to transfer stock")).toBe(
       "You do not have permission to transfer stock. Ask the shop owner to allow it.",

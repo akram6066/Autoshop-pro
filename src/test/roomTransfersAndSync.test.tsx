@@ -267,6 +267,7 @@ vi.mock("dexie", async (importOriginal) => {
 });
 
 import { useAuthStore } from "@/stores/authStore";
+import { useCan } from "@/hooks/useCan";
 import { useTransferStock } from "@/hooks/useProducts";
 import { useRecordSale, useVoidSale } from "@/hooks/useSales";
 import { __setDbForTests, seedInventoryLevels } from "@/lib/db/instance";
@@ -881,6 +882,7 @@ describe("Inventory Per-Location Cards/Rows & Same-Shop Transfer Preview", () =>
     useAuthStore.setState({
       user: { id: USER_ID },
       shopId: SHOP_ID,
+      role: "owner",
       shops: [
         {
           id: SHOP_ID,
@@ -1310,6 +1312,31 @@ describe("Inventory Per-Location Cards/Rows & Same-Shop Transfer Preview", () =>
         }),
       );
     });
+  });
+});
+
+describe("Transfer button follows the member's stock permission", () => {
+  const canTransfer = (state: Record<string, unknown>) => {
+    useAuthStore.setState({
+      shopId: SHOP_ID,
+      permissionsShopId: SHOP_ID,
+      ...state,
+    } as never);
+    return renderHook(() => useCan("adjust_stock")).result.current;
+  };
+
+  it("owner and normal staff can; staff without the switch and view-only staff cannot", () => {
+    expect(canTransfer({ role: "owner", permissions: null })).toBe(true);
+    expect(canTransfer({ role: "staff", permissions: {} })).toBe(true);
+    expect(
+      canTransfer({ role: "staff", permissions: { adjust_stock: false } }),
+    ).toBe(false);
+    expect(
+      canTransfer({
+        role: "staff",
+        permissions: { adjust_stock: true, read_only: true },
+      }),
+    ).toBe(false);
   });
 });
 

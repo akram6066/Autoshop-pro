@@ -16,6 +16,7 @@ export const PERMISSION_KEYS = [
   "process_returns",
   "delete_customers",
   "view_reports",
+  "read_only",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -31,6 +32,7 @@ export const PERMISSION_DEFAULTS: PermissionMap = {
   process_returns: true,
   delete_customers: true,
   view_reports: false,
+  read_only: false,
 };
 
 export interface PermissionInfo {
@@ -81,6 +83,12 @@ export const PERMISSION_INFO: PermissionInfo[] = [
     label: "View reports",
     description: "Open the Reports pages.",
   },
+  {
+    key: "read_only",
+    label: "View only",
+    description:
+      "Can look at stock, sales and customers but cannot change anything. Overrides every switch above.",
+  },
 ];
 
 /** True when `value` is an object whose known keys are booleans. Unknown/invalid entries are ignored. */
@@ -104,8 +112,14 @@ export function canDo(
   permissions: Partial<PermissionMap> | null | undefined,
   key: PermissionKey,
 ): boolean {
+  // View-only is a restriction, not a power: an owner is never view-only.
+  if (key === "read_only") {
+    return role === "staff" && permissions?.read_only === true;
+  }
   if (role === "owner") return true;
   if (role !== "staff") return false;
+  // A view-only member holds no powers (only the reports switch still applies).
+  if (permissions?.read_only === true && key !== "view_reports") return false;
   const v = permissions?.[key];
   return typeof v === "boolean" ? v : PERMISSION_DEFAULTS[key];
 }
@@ -145,7 +159,7 @@ export function effectivePermissions(
 }
 
 export interface PermissionPreset {
-  id: "cashier" | "stock_keeper" | "manager";
+  id: "cashier" | "stock_keeper" | "supervisor" | "manager" | "viewer";
   label: string;
   description: string;
   permissions: PermissionMap;
@@ -166,6 +180,7 @@ export const PERMISSION_PRESETS: PermissionPreset[] = [
       process_returns: true,
       delete_customers: false,
       view_reports: false,
+      read_only: false,
     },
   },
   {
@@ -182,6 +197,24 @@ export const PERMISSION_PRESETS: PermissionPreset[] = [
       process_returns: true,
       delete_customers: false,
       view_reports: false,
+      read_only: false,
+    },
+  },
+  {
+    id: "supervisor",
+    label: "Supervisor",
+    description:
+      "Can void sales, take returns, handle purchasing and stock, and delete products and customers. Cannot change prices or see reports.",
+    permissions: {
+      void_sales: true,
+      manage_products: true,
+      manage_prices: false,
+      manage_purchases: true,
+      adjust_stock: true,
+      process_returns: true,
+      delete_customers: true,
+      view_reports: false,
+      read_only: false,
     },
   },
   {
@@ -198,6 +231,24 @@ export const PERMISSION_PRESETS: PermissionPreset[] = [
       process_returns: true,
       delete_customers: true,
       view_reports: true,
+      read_only: false,
+    },
+  },
+  {
+    id: "viewer",
+    label: "View only",
+    description:
+      "Can look at stock, sales and customers. Cannot sell, edit or delete anything.",
+    permissions: {
+      void_sales: false,
+      manage_products: false,
+      manage_prices: false,
+      manage_purchases: false,
+      adjust_stock: false,
+      process_returns: false,
+      delete_customers: false,
+      view_reports: false,
+      read_only: true,
     },
   },
 ];
