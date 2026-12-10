@@ -301,11 +301,10 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
     localDuplicateSkuProduct?.name ??
     null;
 
-  // Transfers are between locations of THIS shop only; the database refuses
-  // anything else, this just never offers it.
+  // The shop list only offers shops the member may use (this shop, plus other shops the
+  // person owns when they own this one); the database makes the final decision.
   const canSubmit =
     !isPending &&
-    isSameShop &&
     !!effectiveFromRoomId &&
     !!effectiveDestRoomId &&
     qtyValid &&
