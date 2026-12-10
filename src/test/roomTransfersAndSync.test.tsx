@@ -570,10 +570,10 @@ describe("Offline Transfers, Concurrency, Idempotency & Sync Recovery", () => {
     expect(queued[0].id).toBe(transferId);
   });
 
-  it("refuses a transfer to ANOTHER shop before any request or local write (same-shop only)", async () => {
+  it("sends a transfer to ANOTHER shop to the server (the database decides who may), without touching local rooms", async () => {
     await seedTwoRoomStock(100, 20);
     mockRpc.mockClear();
-    mockRpc.mockRejectedValue(new Error("Failed to fetch"));
+    mockRpc.mockResolvedValue({ data: "dest-product-id", error: null });
 
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -595,27 +595,46 @@ describe("Offline Transfers, Concurrency, Idempotency & Sync Recovery", () => {
       });
     });
 
-    expect(res?.status).toBe("error");
-    if (res?.status === "error") {
-      expect(res.error.message).toMatch(/between locations of this shop/i);
-    }
-    // nothing was sent, queued or moved locally
-    expect(mockRpc).not.toHaveBeenCalled();
+    expect(res?.status).toBe("success");
+    expect(mockRpc).toHaveBeenCalledWith(
+      "transfer_stock",
+      expect.objectContaining({ p_quantity: 5 }),
+    );
+    // the server answered, so nothing is queued or changed locally
     expect(await activeMemDb.sync_queue.toArray()).toHaveLength(0);
-    expect(
-      (
-        await activeMemDb.inventory_levels.get(
-          levelRowKey(ROOM_A, PROD_ID, null),
-        )
-      )?.quantity,
-    ).toBe(100);
-    expect(
-      (
-        await activeMemDb.inventory_levels.get(
-          levelRowKey(ROOM_B, PROD_ID, null),
-        )
-      )?.quantity,
-    ).toBe(20);
+  });
+
+  it("an owner's refusal from the server (not an owner of both shops) is shown, not swallowed", async () => {
+    await seedTwoRoomStock(100, 20);
+    mockRpc.mockClear();
+    Object.defineProperty(navigator, "onLine", {
+      value: true,
+      configurable: true,
+    });
+    mockRpc.mockResolvedValue({
+      data: null,
+      error: { message: "Not authorized for destination shop", code: "42501" },
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { result } = renderHook(() => useTransferStock(), {
+      wrapper: makeWrapper(qc),
+    });
+    let res: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      res = await result.current.mutateAsync({
+        transferId: crypto.randomUUID(),
+        sourceProductId: PROD_ID,
+        variantId: null,
+        fromRoomId: ROOM_A,
+        destShopId: crypto.randomUUID(),
+        destRoomId: ROOM_B,
+        quantity: 5,
+      });
+    });
+    expect(res?.status).toBe("error");
+    expect(await activeMemDb.sync_queue.toArray()).toHaveLength(0);
   });
 
   it("prevents concurrent offline transfers from exceeding source room stock", async () => {
