@@ -17,6 +17,14 @@
 
 BEGIN;
 
+-- REPAIR NOTE (20261126): void_sale below declares LANGUAGE / SECURITY DEFINER / SET search_path
+-- in its header (added by commit 0ad3973 after this file was applied to production) and used to
+-- repeat "LANGUAGE plpgsql SECURITY DEFINER" after the closing $$. PostgreSQL rejects the repeated
+-- LANGUAGE ("conflicting or redundant options"), so a fresh `supabase db reset` stopped here. The
+-- trailer is now a bare $$; so the header is the single source. Production is unaffected: the CLI
+-- records this version as applied and never re-runs or checksums it, and every function in this
+-- file is redefined by a later migration (see docs/migration-chain-repair-20261028181500.md).
+
 -- ─── 1. Remove duplicate product audit trigger if present ─────────────────────
 DROP TRIGGER IF EXISTS on_product_modified ON public.products;
 
@@ -225,7 +233,7 @@ BEGIN
     END IF;
   END LOOP;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
 
 -- ─── 5. Hard-Delete manage_product RPC ────────────────────────────────────────
 CREATE OR REPLACE FUNCTION public.manage_product(
