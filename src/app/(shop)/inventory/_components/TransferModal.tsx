@@ -370,13 +370,17 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
 
   return (
     <>
-      <div className="fixed inset-0 bg-black/40 z-40" onClick={onClose} />
-      {/* Side panel: slides in from the right and leaves the page visible beside it. */}
-      <div className="fixed inset-y-0 right-0 z-50 flex w-full sm:max-w-[36rem] p-3 sm:p-4 pointer-events-none">
+      <div
+        className="fixed inset-y-0 right-0 left-[var(--sidebar-w,0px)] bg-black/40 z-40 transition-[left] duration-200 motion-reduce:transition-none"
+        onClick={onClose}
+      />
+      {/* Centered in the space beside the left menu: the menu stays clear and the window
+          re-centers when the menu opens or closes. */}
+      <div className="fixed inset-y-0 right-0 left-[var(--sidebar-w,0px)] z-50 flex items-center justify-center p-4 sm:p-6 pointer-events-none transition-[left] duration-200 motion-reduce:transition-none">
         <div
           role="dialog"
           aria-label="Transfer stock"
-          className="h-full w-full flex flex-col pointer-events-auto rounded-2xl overflow-hidden animate-in slide-in-from-right duration-300"
+          className="w-full max-w-xl max-h-full flex flex-col pointer-events-auto rounded-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200"
           style={{
             background: "var(--color-popup-bg, #ffffff)",
             border: "1px solid var(--color-border)",

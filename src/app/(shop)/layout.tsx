@@ -363,8 +363,12 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
       />
 
       <div
-        className={`flex-1 flex flex-col min-w-0 transition-[padding-left] duration-200 ease-out motion-reduce:transition-none ${
-          sidebarCollapsed ? "lg:pl-[72px]" : "lg:pl-64"
+        // --sidebar-w: how much of the left edge the menu takes (0 when it is a drawer). Panels that
+        // sit above the page (like Transfer) start after it so the menu stays clear.
+        className={`flex-1 flex flex-col min-w-0 transition-[padding-left] duration-200 ease-out motion-reduce:transition-none [--sidebar-w:0px] ${
+          sidebarCollapsed
+            ? "lg:pl-[72px] lg:[--sidebar-w:72px]"
+            : "lg:pl-64 lg:[--sidebar-w:256px]"
         }`}
       >
         <ShopHeader
