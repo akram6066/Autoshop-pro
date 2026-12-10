@@ -2,10 +2,10 @@
   "id": "/",
   "name": "Kazivida",
   "short_name": "Kazivida",
-  "description": "Offline-first automotive parts shop management",
+  "description": "Offline-first inventory, point of sale and shop management",
   "start_url": "/dashboard?source=pwa",
   "display": "standalone",
-  "background_color": "#ffffff",
+  "background_color": "#3b6ef5",
   "theme_color": "#3b6ef5",
   "orientation": "portrait-primary",
   "icons": [
