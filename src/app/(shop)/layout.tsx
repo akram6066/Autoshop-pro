@@ -35,6 +35,7 @@ import { PendingInviteBanner } from "@/components/shop/PendingInviteBanner";
 import { TrialBanner } from "@/components/TrialBanner";
 import { SuspendedBanner } from "@/components/SuspendedBanner";
 import { fetchAllProducts } from "@/lib/supabase/fetchAllProducts";
+import { isTransientAuthError } from "@/lib/auth/transientError";
 import type { Profile, Room, ShopWithRole } from "@/types/app";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -132,13 +133,24 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
 
       const supabase = createClient();
 
-      const {
+      let {
         data: { user },
         error: userError,
       } = await supabase.auth.getUser();
 
+      // A temporary hiccup of the sign-in server (a deploy cold start, a maintenance window) is
+      // not "logged out": try once more before deciding anything.
+      if (!user && isTransientAuthError(userError)) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        ({
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser());
+      }
+
       if (userError || !user) {
         const isNetworkError =
+          isTransientAuthError(userError) ||
           userError?.message?.toLowerCase().includes("failed to fetch") ||
           userError?.message?.toLowerCase().includes("networkerror") ||
           (typeof navigator !== "undefined" && !navigator.onLine);
