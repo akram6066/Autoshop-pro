@@ -50,6 +50,14 @@ describe("canDo (mirrors public.member_can)", () => {
     expect(normalizePermissions([true])).toEqual({});
   });
 
+  it("the Supervisor preset can void and delete but never sees reports or changes prices", () => {
+    const sup = PERMISSION_PRESETS.find((p) => p.id === "supervisor")!;
+    expect(sup.permissions.void_sales).toBe(true);
+    expect(sup.permissions.manage_products).toBe(true);
+    expect(sup.permissions.view_reports).toBe(false);
+    expect(sup.permissions.manage_prices).toBe(false);
+  });
+
   it("presets are complete, and matchingPreset recognises them but not a custom mix", () => {
     for (const p of PERMISSION_PRESETS) {
       expect(Object.keys(p.permissions).sort()).toEqual(

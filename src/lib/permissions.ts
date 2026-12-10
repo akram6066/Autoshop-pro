@@ -145,7 +145,7 @@ export function effectivePermissions(
 }
 
 export interface PermissionPreset {
-  id: "cashier" | "stock_keeper" | "manager";
+  id: "cashier" | "stock_keeper" | "supervisor" | "manager";
   label: string;
   description: string;
   permissions: PermissionMap;
@@ -181,6 +181,22 @@ export const PERMISSION_PRESETS: PermissionPreset[] = [
       adjust_stock: true,
       process_returns: true,
       delete_customers: false,
+      view_reports: false,
+    },
+  },
+  {
+    id: "supervisor",
+    label: "Supervisor",
+    description:
+      "Can void sales, take returns, handle purchasing and stock, and delete products and customers. Cannot change prices or see reports.",
+    permissions: {
+      void_sales: true,
+      manage_products: true,
+      manage_prices: false,
+      manage_purchases: true,
+      adjust_stock: true,
+      process_returns: true,
+      delete_customers: true,
       view_reports: false,
     },
   },
