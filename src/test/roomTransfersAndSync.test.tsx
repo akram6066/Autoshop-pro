@@ -571,10 +571,10 @@ describe("Offline Transfers, Concurrency, Idempotency & Sync Recovery", () => {
     expect(queued[0].id).toBe(transferId);
   });
 
-  it("refuses a transfer to ANOTHER shop before any request or local write (same-shop only)", async () => {
+  it("sends a transfer to ANOTHER shop to the server (the database decides who may), without touching local rooms", async () => {
     await seedTwoRoomStock(100, 20);
     mockRpc.mockClear();
-    mockRpc.mockRejectedValue(new Error("Failed to fetch"));
+    mockRpc.mockResolvedValue({ data: "dest-product-id", error: null });
 
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -596,27 +596,46 @@ describe("Offline Transfers, Concurrency, Idempotency & Sync Recovery", () => {
       });
     });
 
-    expect(res?.status).toBe("error");
-    if (res?.status === "error") {
-      expect(res.error.message).toMatch(/between locations of this shop/i);
-    }
-    // nothing was sent, queued or moved locally
-    expect(mockRpc).not.toHaveBeenCalled();
+    expect(res?.status).toBe("success");
+    expect(mockRpc).toHaveBeenCalledWith(
+      "transfer_stock",
+      expect.objectContaining({ p_quantity: 5 }),
+    );
+    // the server answered, so nothing is queued or changed locally
     expect(await activeMemDb.sync_queue.toArray()).toHaveLength(0);
-    expect(
-      (
-        await activeMemDb.inventory_levels.get(
-          levelRowKey(ROOM_A, PROD_ID, null),
-        )
-      )?.quantity,
-    ).toBe(100);
-    expect(
-      (
-        await activeMemDb.inventory_levels.get(
-          levelRowKey(ROOM_B, PROD_ID, null),
-        )
-      )?.quantity,
-    ).toBe(20);
+  });
+
+  it("an owner's refusal from the server (not an owner of both shops) is shown, not swallowed", async () => {
+    await seedTwoRoomStock(100, 20);
+    mockRpc.mockClear();
+    Object.defineProperty(navigator, "onLine", {
+      value: true,
+      configurable: true,
+    });
+    mockRpc.mockResolvedValue({
+      data: null,
+      error: { message: "Not authorized for destination shop", code: "42501" },
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { result } = renderHook(() => useTransferStock(), {
+      wrapper: makeWrapper(qc),
+    });
+    let res: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      res = await result.current.mutateAsync({
+        transferId: crypto.randomUUID(),
+        sourceProductId: PROD_ID,
+        variantId: null,
+        fromRoomId: ROOM_A,
+        destShopId: crypto.randomUUID(),
+        destRoomId: ROOM_B,
+        quantity: 5,
+      });
+    });
+    expect(res?.status).toBe("error");
+    expect(await activeMemDb.sync_queue.toArray()).toHaveLength(0);
   });
 
   it("prevents concurrent offline transfers from exceeding source room stock", async () => {
@@ -1318,5 +1337,115 @@ describe("Transfer button follows the member's stock permission", () => {
         permissions: { adjust_stock: true, read_only: true },
       }),
     ).toBe(false);
+  });
+});
+
+describe("Transfer dialog: sending stock to the owner's other shop", () => {
+  const SHOP_B = "bbbb9999-9999-4999-8999-999999999999";
+  const ROOM_X = "33333333-3333-4333-8333-333333333333";
+
+  it("an owner of both shops can pick the other shop and the Confirm Transfer button is enabled", async () => {
+    activeMemDb = createMemDb();
+    __setDbForTests(activeMemDb as never);
+    vi.clearAllMocks();
+    localStorage.clear();
+    useAuthStore.setState({
+      user: { id: USER_ID },
+      shopId: SHOP_ID,
+      role: "owner",
+      shops: [
+        {
+          id: SHOP_ID,
+          name: "Main Shop",
+          address: null,
+          created_at: "2026-01-01T00:00:00Z",
+          role: "owner",
+        },
+        {
+          id: SHOP_B,
+          name: "Branch Shop",
+          address: null,
+          created_at: "2026-01-01T00:00:00Z",
+          role: "owner",
+        },
+      ],
+    } as never);
+    mockRpc.mockImplementation(async (fnName: string) => {
+      if (fnName === "preview_stock_transfer") {
+        return {
+          data: {
+            available: 100,
+            dest_available: 0,
+            same_shop: false,
+            same_location: false,
+            dest_product_exists: false,
+            dest_variant_exists: false,
+            dest_structure_conflict: false,
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: null };
+    });
+    const srcProduct = makeProduct({
+      id: PROD_ID,
+      name: "Toyota Oil Filter",
+      sku: "FLT-1",
+      room_id: ROOM_A,
+      quantity: 100,
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    qc.setQueryData(["products", SHOP_ID], [srcProduct]);
+    qc.setQueryData(["rooms", SHOP_ID], ROOMS);
+    qc.setQueryData(
+      ["rooms", SHOP_B],
+      [
+        {
+          id: ROOM_X,
+          shop_id: SHOP_B,
+          name: "Branch Floor",
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    );
+    qc.setQueryData(["variants", "shop", SHOP_ID], []);
+    qc.setQueryData(
+      ["inventory-levels", SHOP_ID],
+      [
+        {
+          product_id: PROD_ID,
+          variant_id: null,
+          room_id: ROOM_A,
+          quantity: 100,
+        },
+      ],
+    );
+
+    render(
+      <QueryClientProvider client={qc}>
+        <TransferModal
+          product={{
+            id: PROD_ID,
+            name: srcProduct.name,
+            sku: srcProduct.sku,
+            room_id: ROOM_A,
+          }}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByText("Main Shop (This Shop)"));
+    fireEvent.click(await screen.findByText("Branch Shop"));
+    fireEvent.change(screen.getByRole("spinbutton"), {
+      target: { value: "5" },
+    });
+
+    const confirm = await screen.findByRole("button", {
+      name: /confirm transfer/i,
+    });
+    await waitFor(() => expect(confirm).not.toBeDisabled());
   });
 });
