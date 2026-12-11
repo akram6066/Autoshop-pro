@@ -693,18 +693,32 @@ export function SaleDetailModal({
 
                 {/* Return — any member, completed (synced) sales only. Works for
                 walk-in sales too: no customer account is needed. */}
-                {!isVoided && sale.status !== "pending" && canReturn && (
-                  <button
-                    type="button"
-                    onClick={() => setReturnOpen(true)}
-                    className="btn btn-secondary w-full"
-                  >
-                    Return item
-                  </button>
-                )}
+                {!isVoided &&
+                  sale.status !== "pending" &&
+                  canReturn &&
+                  returnSummary.status !== "full" && (
+                    <button
+                      type="button"
+                      onClick={() => setReturnOpen(true)}
+                      className="btn btn-secondary w-full"
+                    >
+                      Return item
+                    </button>
+                  )}
 
                 {/* Void section — needs the void-sales permission, not if already voided */}
-                {canVoid && !isVoided && (
+                {!isVoided && returnSummary.status !== "none" && canVoid && (
+                  <p
+                    className="text-xs text-center mt-3"
+                    style={{ color: "var(--color-ink-tertiary)" }}
+                  >
+                    {returnSummary.status === "full"
+                      ? "Every item was returned, so this sale can't be voided."
+                      : "Items from this sale were returned, so it can't be voided."}
+                  </p>
+                )}
+
+                {canVoid && !isVoided && returnSummary.status === "none" && (
                   <>
                     {sale.status === "pending" ? (
                       <div
