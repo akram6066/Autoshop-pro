@@ -5,9 +5,12 @@
   "description": "Offline-first inventory, point of sale and shop management",
   "start_url": "/dashboard?source=pwa",
   "display": "standalone",
+  "display_override": [
+    "standalone"
+  ],
   "background_color": "#3b6ef5",
   "theme_color": "#3b6ef5",
-  "orientation": "portrait-primary",
+  "orientation": "any",
   "icons": [
     {
       "src": "/icon.svg?v=2",
@@ -38,6 +41,31 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    }
+  ],
+  "lang": "en",
+  "categories": [
+    "business",
+    "productivity"
+  ],
+  "shortcuts": [
+    {
+      "name": "New sale",
+      "short_name": "POS",
+      "url": "/pos?source=shortcut",
+      "description": "Open the point of sale"
+    },
+    {
+      "name": "Inventory",
+      "short_name": "Inventory",
+      "url": "/inventory?source=shortcut",
+      "description": "Browse products and stock"
+    },
+    {
+      "name": "Stock ledger",
+      "short_name": "Ledger",
+      "url": "/stock-ledger?source=shortcut",
+      "description": "Every stock movement"
     }
   ]
 }
