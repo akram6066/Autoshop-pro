@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { MessageCircle } from "lucide-react";
 import Container from "./Container";
 import { ButtonLink } from "./ui";
@@ -19,24 +20,37 @@ export default function ContactCTASection() {
               id="cta-title"
               className="text-2xl font-bold tracking-tight text-balance sm:text-3xl lg:text-4xl"
             >
-              Put your stock and sales in one place
+              Stop guessing your stock. Start free today.
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-brand-100 sm:text-base">
-              Start on the Free plan, or talk to us for a walkthrough if you run
-              more than one shop.
+              Set up your shop, add your products and take your first sale.
+              Running more than one shop?{" "}
+              <Link
+                href="/contact?subject=demo"
+                className="font-semibold text-white underline underline-offset-4 hover:text-brand-100"
+              >
+                Request a demo
+              </Link>
+              .
             </p>
           </div>
-          <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
-            <ButtonLink href="/signup" variant="inverse" arrow>
-              Start free
-            </ButtonLink>
-            <ButtonLink href={WHATSAPP_URL} variant="inverse-outline" external>
-              <MessageCircle size={16} aria-hidden="true" />
-              Chat on WhatsApp
-            </ButtonLink>
-            <ButtonLink href="/contact?subject=demo" variant="inverse-outline">
-              Request a demo
-            </ButtonLink>
+          <div className="flex w-full flex-col gap-3 sm:w-auto">
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <ButtonLink href="/signup" variant="inverse" arrow>
+                Start free
+              </ButtonLink>
+              <ButtonLink
+                href={WHATSAPP_URL}
+                variant="inverse-outline"
+                external
+              >
+                <MessageCircle size={16} aria-hidden="true" />
+                Chat on WhatsApp
+              </ButtonLink>
+            </div>
+            <p className="text-center text-xs text-brand-100 sm:text-left">
+              Free plan, no credit card required.
+            </p>
           </div>
         </div>
       </Container>
