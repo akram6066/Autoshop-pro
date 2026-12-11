@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { formatCurrency, formatDateTime } from "@/lib/utils";
 import { PAYMENT_METHOD_LABELS, type Shop } from "@/types/app";
 import type { SaleSummary } from "./SaleDetailModal";
+import { summarizeReturns, type ReturnLike } from "@/lib/sales/returnSummary";
 
 export interface ReceiptSaleItem {
   id: string;
@@ -24,14 +25,22 @@ interface ReceiptPrintProps {
   sale: PrintableSale;
   items: ReceiptSaleItem[];
   shop: Shop | null;
+  /** Returns recorded against this sale; the original lines stay as sold. */
+  returns?: ReturnLike[];
 }
 
 /**
  * Responsive, US Letter-proportioned receipt layout used both for on-screen
  * previewing and for full-page Letter printing.
  */
-export function ReceiptDocument({ sale, items, shop }: ReceiptPrintProps) {
+export function ReceiptDocument({
+  sale,
+  items,
+  shop,
+  returns = [],
+}: ReceiptPrintProps) {
   const total = sale.total_amount;
+  const { returnedByItem, refunded } = summarizeReturns(items, returns);
   const isVoided = sale.status === "voided";
   const hasPartialBalance =
     sale.amount_paid != null && sale.amount_paid < total && !isVoided;
@@ -207,6 +216,11 @@ export function ReceiptDocument({ sale, items, shop }: ReceiptPrintProps) {
                   </td>
                   <td className="py-2.5 px-2 align-top text-center text-gray-800 tabular-nums">
                     {item.quantity}
+                    {(returnedByItem.get(item.id) ?? 0) > 0 && (
+                      <span className="block text-[11px] text-amber-700">
+                        {returnedByItem.get(item.id)} returned
+                      </span>
+                    )}
                   </td>
                   <td className="py-2.5 px-2 align-top text-right text-gray-700 tabular-nums whitespace-nowrap">
                     {formatCurrency(item.unit_price)}
@@ -256,6 +270,23 @@ export function ReceiptDocument({ sale, items, shop }: ReceiptPrintProps) {
             </span>
           </div>
 
+          {refunded > 0 && (
+            <>
+              <div className="flex items-center justify-between text-red-700">
+                <span>Refunded</span>
+                <span className="tabular-nums">
+                  −{formatCurrency(refunded)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between font-bold text-gray-900">
+                <span>NET TOTAL</span>
+                <span className="tabular-nums">
+                  {formatCurrency(Math.max(0, total - refunded))}
+                </span>
+              </div>
+            </>
+          )}
+
           {hasPartialBalance && (
             <div className="pt-2 border-t border-gray-200 space-y-1">
               <div className="flex items-center justify-between text-gray-700">
@@ -295,7 +326,12 @@ const emptySubscribe = () => () => {};
  * app layout sidebars, modals, and scroll containers never clip or add
  * blank pages during printing.
  */
-export function ReceiptPrint({ sale, items, shop }: ReceiptPrintProps) {
+export function ReceiptPrint({
+  sale,
+  items,
+  shop,
+  returns,
+}: ReceiptPrintProps) {
   const isClient = useSyncExternalStore(
     emptySubscribe,
     () => true,
@@ -311,7 +347,12 @@ export function ReceiptPrint({ sale, items, shop }: ReceiptPrintProps) {
       id="printable-receipt"
       className="hidden print:block bg-white text-gray-900"
     >
-      <ReceiptDocument sale={sale} items={items} shop={shop} />
+      <ReceiptDocument
+        sale={sale}
+        items={items}
+        shop={shop}
+        returns={returns}
+      />
     </div>,
     document.body,
   );

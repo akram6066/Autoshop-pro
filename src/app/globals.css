@@ -702,3 +702,12 @@ body {
     --header-offset: 0px;
   }
 }
+
+/* Hide the scrollbar on horizontally scrollable chip rows (still scrollable). */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

@@ -14,6 +14,7 @@ import {
   effectivePermissions,
   matchingPreset,
   type PermissionMap,
+  type PermissionKey,
 } from "@/lib/permissions";
 
 /**
@@ -37,12 +38,20 @@ export function StaffPermissionsEditor({
   const save = useSetMemberPermissions(shopId);
   const [draft, setDraft] = useState<PermissionMap | null>(null);
 
-  const saved = effectivePermissions(
-    data?.find((m) => m.user_id === userId)?.permissions,
-  );
+  const serverPermissions = data?.find(
+    (m) => m.user_id === userId,
+  )?.permissions;
+  const saved = effectivePermissions(serverPermissions);
+  // Only offer what the server reports. A permission added by a newer migration is hidden until
+  // the database has it, so the owner is never shown a switch that cannot be saved.
+  const known = (k: PermissionKey) =>
+    !serverPermissions ||
+    Object.keys(serverPermissions).length === 0 ||
+    k in serverPermissions;
   const current = draft ?? saved;
   const dirty =
-    draft !== null && PERMISSION_KEYS.some((k) => draft[k] !== saved[k]);
+    draft !== null &&
+    PERMISSION_KEYS.some((k) => known(k) && draft[k] !== saved[k]);
   const preset = matchingPreset(current);
 
   if (isLoading) {
@@ -118,7 +127,7 @@ export function StaffPermissionsEditor({
         className="divide-y rounded-lg border"
         style={{ borderColor: "var(--color-border)" }}
       >
-        {PERMISSION_INFO.map((p) => (
+        {PERMISSION_INFO.filter((p) => known(p.key)).map((p) => (
           <li
             key={p.key}
             className="flex items-start justify-between gap-3 p-3"

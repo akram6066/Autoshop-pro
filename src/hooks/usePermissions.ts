@@ -91,11 +91,27 @@ export function useSetMemberPermissions(shopId: string) {
       permissions: Partial<Record<PermissionKey, boolean>>;
     }) => {
       const supabase = createClient();
-      const { data, error } = await supabase.rpc("set_member_permissions", {
-        p_shop_id: shopId,
-        p_user_id: vars.userId,
-        p_permissions: vars.permissions as Record<string, boolean>,
-      });
+      const call = (permissions: Record<string, boolean>) =>
+        supabase.rpc("set_member_permissions", {
+          p_shop_id: shopId,
+          p_user_id: vars.userId,
+          p_permissions: permissions,
+        });
+      let permissions = vars.permissions as Record<string, boolean>;
+      let { data, error } = await call(permissions);
+      // The app can be deployed before the database migration that adds a permission key
+      // (approve_transfers, 20261213100000). The database then refuses the whole save with
+      // "Unknown permission: <key>". Drop that key and save the rest instead of failing
+      // every permission change until the migration is applied.
+      const unknownKey = /Unknown permission:?\s*"?([a-z_]+)"?/i.exec(
+        error?.message ?? "",
+      )?.[1];
+      if (unknownKey && unknownKey in permissions) {
+        permissions = Object.fromEntries(
+          Object.entries(permissions).filter(([k]) => k !== unknownKey),
+        );
+        ({ data, error } = await call(permissions));
+      }
       if (error) throw error;
       return normalizePermissions(data);
     },

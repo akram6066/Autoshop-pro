@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import type { PaymentMethod } from "@/types/app";
@@ -11,6 +11,8 @@ import { friendlyError } from "@/lib/api/errors";
 import { useAuthStore } from "@/stores/authStore";
 import { ReceiptDocument, ReceiptPrint } from "./ReceiptPrint";
 import { CustomerReturnModal } from "@/components/customers/CustomerReturnModal";
+import { useSaleReturns } from "@/hooks/useCustomers";
+import { summarizeReturns } from "@/lib/sales/returnSummary";
 
 export interface SaleSummary {
   id: string;
@@ -109,6 +111,7 @@ export function SaleDetailModal({
   const [returnOpen, setReturnOpen] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const isVoided = sale.status === "voided";
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -144,6 +147,14 @@ export function SaleDetailModal({
     },
     staleTime: 1000 * 60 * 10,
   });
+
+  const { data: returns = [] } = useSaleReturns(
+    sale.id,
+    sale.status !== "pending",
+  );
+  const returnSummary = summarizeReturns(items, returns);
+  const { returnedByItem, refunded } = returnSummary;
+  const netTotal = Math.max(0, sale.total_amount - refunded);
 
   async function handleVoid() {
     setVoidError("");
@@ -205,6 +216,19 @@ export function SaleDetailModal({
                 >
                   {showPreview ? "Receipt preview" : "Sale details"}
                 </h2>
+                {!isVoided && returnSummary.status !== "none" && (
+                  <span
+                    className="text-[11px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap"
+                    style={{
+                      background: "var(--color-warning-light, #fef3c7)",
+                      color: "var(--color-warning, #b45309)",
+                    }}
+                  >
+                    {returnSummary.status === "full"
+                      ? "Fully returned"
+                      : "Partially returned"}
+                  </span>
+                )}
                 {isVoided && (
                   <span
                     className="text-xs font-bold px-2 py-0.5 rounded-full"
@@ -254,7 +278,12 @@ export function SaleDetailModal({
               style={{ background: "var(--color-surface-2)" }}
             >
               <div className="mx-auto w-full rounded-xl bg-white p-4 sm:p-8 shadow-sm border border-gray-200">
-                <ReceiptDocument sale={sale} items={items} shop={shop} />
+                <ReceiptDocument
+                  sale={sale}
+                  items={items}
+                  shop={shop}
+                  returns={returns}
+                />
               </div>
             </div>
           ) : (
@@ -345,7 +374,12 @@ export function SaleDetailModal({
                   <table className="w-full">
                     <thead>
                       <tr>
-                        {["Product", "Qty", "Unit", "Total"].map((h, i) => (
+                        {[
+                          "Product",
+                          "Qty",
+                          "Unit",
+                          returns.length > 0 ? "Net" : "Total",
+                        ].map((h, i) => (
                           <th
                             key={h}
                             className="pb-3 font-medium"
@@ -425,6 +459,16 @@ export function SaleDetailModal({
                               style={{ color: "var(--color-ink-secondary)" }}
                             >
                               {item.quantity}
+                              {(returnedByItem.get(item.id) ?? 0) > 0 && (
+                                <span
+                                  className="block text-[11px] font-medium whitespace-nowrap"
+                                  style={{
+                                    color: "var(--color-warning, #b45309)",
+                                  }}
+                                >
+                                  {returnedByItem.get(item.id)} returned
+                                </span>
+                              )}
                             </td>
                             <td
                               className="py-3 text-right text-sm"
@@ -436,13 +480,110 @@ export function SaleDetailModal({
                               className="py-3 text-right text-sm font-semibold"
                               style={{ color: "var(--color-ink-primary)" }}
                             >
-                              {formatCurrency(item.quantity * item.unit_price)}
+                              {(returnedByItem.get(item.id) ?? 0) > 0 ? (
+                                <>
+                                  {formatCurrency(
+                                    (item.quantity -
+                                      (returnedByItem.get(item.id) ?? 0)) *
+                                      item.unit_price,
+                                  )}
+                                  <span
+                                    className="block text-[11px] font-normal line-through"
+                                    style={{
+                                      color: "var(--color-ink-tertiary)",
+                                    }}
+                                  >
+                                    {formatCurrency(
+                                      item.quantity * item.unit_price,
+                                    )}
+                                  </span>
+                                </>
+                              ) : (
+                                formatCurrency(item.quantity * item.unit_price)
+                              )}
                             </td>
                           </tr>
                         );
                       })}
                     </tbody>
                   </table>
+                )}
+
+                {returns.length > 0 && (
+                  <section
+                    className="mt-5 rounded-xl overflow-hidden"
+                    style={{ border: "1px solid var(--color-border)" }}
+                    aria-label="Returns"
+                  >
+                    <header
+                      className="flex items-center justify-between gap-3 px-3 py-2"
+                      style={{ background: "var(--color-surface-2)" }}
+                    >
+                      <h3
+                        className="font-semibold"
+                        style={{
+                          fontSize: 11,
+                          textTransform: "uppercase",
+                          letterSpacing: "0.06em",
+                          color: "var(--color-ink-secondary)",
+                        }}
+                      >
+                        Returns ({returns.length})
+                      </h3>
+                      <span
+                        className="text-xs font-semibold tabular-nums"
+                        style={{ color: "var(--color-danger)" }}
+                      >
+                        −{formatCurrency(refunded)}
+                      </span>
+                    </header>
+                    <ul
+                      className="divide-y"
+                      style={{ borderColor: "var(--color-border-subtle)" }}
+                    >
+                      {returns.map((r) => {
+                        const line = items.find((i) => i.id === r.sale_item_id);
+                        const meta = [
+                          formatDate(r.created_at),
+                          r.refund_method,
+                          r.reason,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ");
+                        return (
+                          <li
+                            key={r.id}
+                            className="px-3 py-2 flex items-start justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <p
+                                className="text-[13px] font-medium leading-snug break-words"
+                                style={{ color: "var(--color-ink-primary)" }}
+                              >
+                                <span className="tabular-nums">
+                                  {r.quantity} ×
+                                </span>{" "}
+                                {line?.products?.name ?? "Item"}
+                              </p>
+                              <p
+                                className="text-[11px] mt-0.5 leading-snug line-clamp-2 break-words"
+                                style={{ color: "var(--color-ink-tertiary)" }}
+                                title={meta}
+                              >
+                                {meta}
+                              </p>
+                            </div>
+                            <span
+                              className="text-[13px] font-semibold whitespace-nowrap tabular-nums"
+                              style={{ color: "var(--color-danger)" }}
+                            >
+                              −{formatCurrency(r.refund_amount)}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
                 )}
               </div>
 
@@ -456,24 +597,69 @@ export function SaleDetailModal({
               >
                 {/* Total row */}
                 <div className="flex flex-col gap-2 mb-4">
-                  <div className="flex items-center justify-between">
-                    <span
-                      className="text-base font-bold"
-                      style={{ color: "var(--color-ink-primary)" }}
-                    >
-                      TOTAL
-                    </span>
-                    <span
-                      className="text-lg font-bold"
-                      style={{
-                        color: "var(--color-ink-primary)",
-                        textDecoration: isVoided ? "line-through" : "none",
-                        opacity: isVoided ? 0.5 : 1,
-                      }}
-                    >
-                      {formatCurrency(sale.total_amount)}
-                    </span>
-                  </div>
+                  {refunded > 0 ? (
+                    <>
+                      {/* With returns: quiet breakdown, one emphasised result */}
+                      <div className="flex items-center justify-between text-[13px]">
+                        <span style={{ color: "var(--color-ink-tertiary)" }}>
+                          Sale total
+                        </span>
+                        <span
+                          className="tabular-nums"
+                          style={{ color: "var(--color-ink-secondary)" }}
+                        >
+                          {formatCurrency(sale.total_amount)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[13px]">
+                        <span style={{ color: "var(--color-ink-tertiary)" }}>
+                          Refunded
+                        </span>
+                        <span
+                          className="tabular-nums font-medium"
+                          style={{ color: "var(--color-danger)" }}
+                        >
+                          −{formatCurrency(refunded)}
+                        </span>
+                      </div>
+                      <div
+                        className="flex items-center justify-between pt-2"
+                        style={{ borderTop: "1px solid var(--color-border)" }}
+                      >
+                        <span
+                          className="text-sm font-semibold"
+                          style={{ color: "var(--color-ink-primary)" }}
+                        >
+                          Net total
+                        </span>
+                        <span
+                          className="text-base font-semibold tabular-nums"
+                          style={{ color: "var(--color-ink-primary)" }}
+                        >
+                          {formatCurrency(netTotal)}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex items-center justify-between">
+                      <span
+                        className="text-base font-bold"
+                        style={{ color: "var(--color-ink-primary)" }}
+                      >
+                        TOTAL
+                      </span>
+                      <span
+                        className="text-lg font-bold"
+                        style={{
+                          color: "var(--color-ink-primary)",
+                          textDecoration: isVoided ? "line-through" : "none",
+                          opacity: isVoided ? 0.5 : 1,
+                        }}
+                      >
+                        {formatCurrency(sale.total_amount)}
+                      </span>
+                    </div>
+                  )}
 
                   {sale.amount_paid != null &&
                     sale.amount_paid < sale.total_amount && (
@@ -507,18 +693,32 @@ export function SaleDetailModal({
 
                 {/* Return — any member, completed (synced) sales only. Works for
                 walk-in sales too: no customer account is needed. */}
-                {!isVoided && sale.status !== "pending" && canReturn && (
-                  <button
-                    type="button"
-                    onClick={() => setReturnOpen(true)}
-                    className="btn btn-secondary w-full"
-                  >
-                    Return item
-                  </button>
-                )}
+                {!isVoided &&
+                  sale.status !== "pending" &&
+                  canReturn &&
+                  returnSummary.status !== "full" && (
+                    <button
+                      type="button"
+                      onClick={() => setReturnOpen(true)}
+                      className="btn btn-secondary w-full"
+                    >
+                      Return item
+                    </button>
+                  )}
 
                 {/* Void section — needs the void-sales permission, not if already voided */}
-                {canVoid && !isVoided && (
+                {!isVoided && returnSummary.status !== "none" && canVoid && (
+                  <p
+                    className="text-xs text-center mt-3"
+                    style={{ color: "var(--color-ink-tertiary)" }}
+                  >
+                    {returnSummary.status === "full"
+                      ? "Every item was returned, so this sale can't be voided."
+                      : "Items from this sale were returned, so it can't be voided."}
+                  </p>
+                )}
+
+                {canVoid && !isVoided && returnSummary.status === "none" && (
                   <>
                     {sale.status === "pending" ? (
                       <div
@@ -629,12 +829,17 @@ export function SaleDetailModal({
           ]}
           preselectedSaleId={sale.id}
           onClose={() => setReturnOpen(false)}
-          onSuccess={onVoided}
+          onSuccess={() => {
+            queryClient.invalidateQueries({
+              queryKey: ["sale-returns", sale.id],
+            });
+            onVoided();
+          }}
         />
       )}
 
       {/* Hidden Printable Receipt */}
-      <ReceiptPrint sale={sale} items={items} shop={shop} />
+      <ReceiptPrint sale={sale} items={items} shop={shop} returns={returns} />
     </>
   );
 }

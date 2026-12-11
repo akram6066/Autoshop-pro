@@ -27,11 +27,27 @@ type Range = "today" | "7d" | "30d" | "all" | "custom";
 
 const RANGES: { id: Range; label: string }[] = [
   { id: "today", label: "Today" },
-  { id: "7d", label: "Last 7 days" },
-  { id: "30d", label: "Last 30 days" },
+  { id: "7d", label: "7 days" },
+  { id: "30d", label: "30 days" },
   { id: "all", label: "All time" },
   { id: "custom", label: "Custom" },
 ];
+
+// Segmented control: one grey track, the active option is a raised "chip".
+const segTrack =
+  "rounded-xl p-1 gap-1 bg-[var(--color-surface-2)] border border-[var(--color-border-subtle)]";
+const segItem =
+  "whitespace-nowrap px-3.5 py-2 sm:py-1.5 rounded-lg text-xs font-medium text-center transition-colors";
+const segOn =
+  "bg-[var(--color-surface-0)] text-[var(--color-brand-600)] shadow-sm ring-1 ring-[var(--color-border)]";
+const segOff =
+  "text-[var(--color-ink-secondary)] hover:text-[var(--color-ink-primary)]";
+
+function toDateInput(d?: Date) {
+  if (!d) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
 
 function startOfDay(d: Date) {
   const x = new Date(d);
@@ -56,6 +72,7 @@ export default function StockLedgerPage() {
   const [roomId, setRoomId] = useState("");
   const [userId, setUserId] = useState("");
   const [search, setSearch] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
   const debounced = useDebounce(search, 300);
 
   const roomNames = useMemo(
@@ -90,6 +107,20 @@ export default function StockLedgerPage() {
     }
     return { from: undefined, to: undefined };
   }, [range, customFrom, customTo]);
+
+  // Inputs mirror the active preset; editing one switches to a custom range.
+  const fromValue = range === "custom" ? customFrom : toDateInput(bounds.from);
+  const toValue = range === "custom" ? customTo : toDateInput(bounds.to);
+
+  function pickDate(which: "from" | "to", value: string) {
+    if (range !== "custom") {
+      setCustomFrom(fromValue);
+      setCustomTo(toValue);
+      setRange("custom");
+    }
+    if (which === "from") setCustomFrom(value);
+    else setCustomTo(value);
+  }
 
   const fromIso = bounds.from?.toISOString();
   const toIso = bounds.to?.toISOString();
@@ -174,6 +205,10 @@ export default function StockLedgerPage() {
   const hasFilters =
     group !== "ALL" || !!roomId || !!userId || !!term || range !== "7d";
 
+  // Filters hidden behind the phone "Filters" button (type tabs + search are always visible).
+  const activeCount =
+    (range !== "7d" ? 1 : 0) + (roomId ? 1 : 0) + (userId ? 1 : 0);
+
   function resetFilters() {
     setGroup("ALL");
     setRoomId("");
@@ -207,110 +242,149 @@ export default function StockLedgerPage() {
       </div>
 
       {/* Filters */}
-      <div className="card p-4 mb-5 space-y-3">
-        <SearchBar
-          value={search}
-          onChange={setSearch}
-          placeholder="Search product name or SKU…"
-        />
-
-        <div className="flex flex-wrap items-center gap-2">
-          {LEDGER_GROUPS.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              onClick={() => setGroup(g.id)}
-              aria-pressed={group === g.id}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                group === g.id
-                  ? "bg-[var(--color-brand-50)] dark:bg-brand-500/10 text-brand-600 dark:text-brand-400 border-brand-200 dark:border-brand-500/20"
-                  : "border-[var(--color-border)] text-[var(--color-ink-secondary)] hover:bg-[var(--color-surface-2)]"
-              }`}
-            >
-              {g.label}
-            </button>
-          ))}
+      <div className="card p-3 sm:p-4 mb-5 space-y-3">
+        {/* Search (+ filters toggle on phones) */}
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <SearchBar
+              value={search}
+              onChange={setSearch}
+              placeholder="Search product name or SKU…"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowFilters((v) => !v)}
+            aria-expanded={showFilters}
+            aria-controls="ledger-secondary-filters"
+            className="btn btn-secondary sm:hidden shrink-0 gap-1.5"
+          >
+            Filters
+            {activeCount > 0 && (
+              <span className="min-w-5 h-5 px-1 rounded-full bg-[var(--color-brand-600)] text-white text-[11px] font-semibold inline-flex items-center justify-center">
+                {activeCount}
+              </span>
+            )}
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {RANGES.map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              onClick={() => setRange(r.id)}
-              aria-pressed={range === r.id}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                range === r.id
-                  ? "bg-[var(--color-brand-50)] dark:bg-brand-500/10 text-brand-600 dark:text-brand-400 border-brand-200 dark:border-brand-500/20"
-                  : "border-[var(--color-border)] text-[var(--color-ink-secondary)] hover:bg-[var(--color-surface-2)]"
-              }`}
+        {/* Movement type: segmented control, full width, scrolls on small phones */}
+        <div className="overflow-x-auto no-scrollbar">
+          <div
+            role="tablist"
+            aria-label="Movement type"
+            className={`${segTrack} flex w-full min-w-max sm:min-w-0`}
+          >
+            {LEDGER_GROUPS.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                role="tab"
+                aria-selected={group === g.id}
+                onClick={() => setGroup(g.id)}
+                className={`${segItem} flex-1 ${group === g.id ? segOn : segOff}`}
+              >
+                {g.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Date + location + staff: always visible on desktop, collapsible on phones */}
+        <div
+          id="ledger-secondary-filters"
+          className={`${showFilters ? "block" : "hidden"} sm:block`}
+        >
+          <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
+            <div
+              role="group"
+              aria-label="Date range"
+              className={`${segTrack} grid grid-cols-4 lg:flex`}
             >
-              {r.label}
-            </button>
-          ))}
-          {range === "custom" && (
-            <div className="flex items-center gap-2 text-xs">
+              {RANGES.filter((r) => r.id !== "custom").map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => setRange(r.id)}
+                  aria-pressed={range === r.id}
+                  className={`${segItem} ${range === r.id ? segOn : segOff}`}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
               <input
                 type="date"
-                className="input !py-1 !text-xs"
-                value={customFrom}
-                max={customTo || undefined}
-                onChange={(e) => setCustomFrom(e.target.value)}
+                className="input !py-1.5 !text-xs min-w-0 flex-1 lg:w-36 lg:flex-none"
+                value={fromValue}
+                max={toValue || undefined}
+                onChange={(e) => pickDate("from", e.target.value)}
                 aria-label="From date"
               />
-              <span style={{ color: "var(--color-ink-tertiary)" }}>to</span>
+              <span
+                aria-hidden
+                className="text-xs"
+                style={{ color: "var(--color-ink-tertiary)" }}
+              >
+                –
+              </span>
               <input
                 type="date"
-                className="input !py-1 !text-xs"
-                value={customTo}
-                min={customFrom || undefined}
-                onChange={(e) => setCustomTo(e.target.value)}
+                className="input !py-1.5 !text-xs min-w-0 flex-1 lg:w-36 lg:flex-none"
+                value={toValue}
+                min={fromValue || undefined}
+                onChange={(e) => pickDate("to", e.target.value)}
                 aria-label="To date"
               />
             </div>
-          )}
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {rooms.length > 1 && (
-            <select
-              className="input !py-1.5 !text-xs w-auto"
-              value={roomId}
-              onChange={(e) => setRoomId(e.target.value)}
-              aria-label="Filter by location"
-            >
-              <option value="">All locations</option>
-              {rooms.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {team.length > 1 && (
-            <select
-              className="input !py-1.5 !text-xs w-auto"
-              value={userId}
-              onChange={(e) => setUserId(e.target.value)}
-              aria-label="Filter by staff"
-            >
-              <option value="">All staff</option>
-              {team.map((t) => (
-                <option key={t.user_id} value={t.user_id}>
-                  {t.full_name}
-                </option>
-              ))}
-            </select>
-          )}
-          {hasFilters && (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="btn btn-ghost btn-sm text-xs"
-            >
-              Reset filters
-            </button>
-          )}
+            {(rooms.length > 1 || team.length > 1) && (
+              <div className="grid grid-cols-2 gap-2 lg:flex">
+                {rooms.length > 1 && (
+                  <select
+                    className="input !py-1.5 !text-xs w-full lg:w-auto"
+                    value={roomId}
+                    onChange={(e) => setRoomId(e.target.value)}
+                    aria-label="Filter by location"
+                  >
+                    <option value="">All locations</option>
+                    {rooms.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {team.length > 1 && (
+                  <select
+                    className="input !py-1.5 !text-xs w-full lg:w-auto"
+                    value={userId}
+                    onChange={(e) => setUserId(e.target.value)}
+                    aria-label="Filter by staff"
+                  >
+                    <option value="">All staff</option>
+                    {team.map((t) => (
+                      <option key={t.user_id} value={t.user_id}>
+                        {t.full_name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="btn btn-ghost btn-sm text-xs lg:ml-auto"
+              >
+                Reset filters
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
