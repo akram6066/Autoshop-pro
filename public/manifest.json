@@ -5,9 +5,7 @@
   "description": "Offline-first inventory, point of sale and shop management",
   "start_url": "/dashboard?source=pwa",
   "display": "standalone",
-  "display_override": [
-    "standalone"
-  ],
+  "display_override": ["standalone"],
   "background_color": "#3b6ef5",
   "theme_color": "#3b6ef5",
   "orientation": "any",
@@ -44,10 +42,7 @@
     }
   ],
   "lang": "en",
-  "categories": [
-    "business",
-    "productivity"
-  ],
+  "categories": ["business", "productivity"],
   "shortcuts": [
     {
       "name": "New sale",
