@@ -235,6 +235,40 @@ export function useCustomerReturns(shopId: string | null, customerId: string) {
   });
 }
 
+/** One return recorded against a sale (the sale lines themselves never change). */
+export interface SaleReturnRow {
+  id: string;
+  sale_item_id: string | null;
+  quantity: number;
+  refund_amount: number;
+  refund_method: string;
+  reason: string | null;
+  created_at: string;
+}
+
+export function useSaleReturns(saleId: string | null, enabled = true) {
+  const supabase = createClient();
+  return useQuery({
+    queryKey: ["sale-returns", saleId],
+    queryFn: async (): Promise<SaleReturnRow[]> => {
+      const { data, error } = await supabase
+        .from("customer_returns")
+        .select(
+          "id, sale_item_id, quantity, refund_amount, refund_method, reason, created_at",
+        )
+        .eq("sale_id", saleId!)
+        .order("created_at", { ascending: true });
+      if (error) throw error;
+      return (data ?? []).map((r) => ({
+        ...r,
+        refund_amount: Number(r.refund_amount),
+      })) as SaleReturnRow[];
+    },
+    enabled: !!saleId && enabled,
+    staleTime: 1000 * 30,
+  });
+}
+
 export interface SaleItemForReturn {
   id: string;
   sale_id: string;
@@ -588,6 +622,9 @@ export function useProcessCustomerReturn() {
         });
         qc.invalidateQueries({
           queryKey: ["sale-items", input.sale_id],
+        });
+        qc.invalidateQueries({
+          queryKey: ["sale-returns", input.sale_id],
         });
       }
       qc.invalidateQueries({ queryKey: ["inventory-levels"] });

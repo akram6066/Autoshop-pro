@@ -53,6 +53,10 @@ interface MembershipRow {
 
 // ─── Layout ───────────────────────────────────────────────────────────────────
 
+// "<userId>:<shopId>" whose offline cache was refreshed in this tab session, so a
+// token refresh (which re-runs init) does not re-download every product.
+let lastSeededKey: string | null = null;
+
 export default function ShopLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
   const role = useAuthStore(selectRole);
@@ -132,6 +136,29 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
 
       const supabase = createClient();
 
+      // Startup speed: start the profile + membership queries from the locally
+      // stored session NOW, while getUser() verifies it with the auth server.
+      // The result is only used if getUser() confirms the same user id, so
+      // nothing unverified is ever shown; a mismatch just refetches below.
+      const {
+        data: { session: storedSession },
+      } = await supabase.auth.getSession();
+      const prefetchUserId = storedSession?.user?.id ?? null;
+      const prefetched = prefetchUserId
+        ? Promise.all([
+            supabase
+              .from("profiles")
+              .select("*")
+              .eq("id", prefetchUserId)
+              .single<Profile>(),
+            supabase
+              .from("shop_members")
+              .select("shop_id, role, shops!inner(*)")
+              .eq("user_id", prefetchUserId)
+              .is("shops.deleted_at", null),
+          ])
+        : null;
+
       const {
         data: { user },
         error: userError,
@@ -175,18 +202,21 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
         useAuthStore.persist.clearStorage();
       }
 
-      const [profileRes, membershipsRes] = await Promise.all([
-        supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", user.id)
-          .single<Profile>(),
-        supabase
-          .from("shop_members")
-          .select("shop_id, role, shops!inner(*)")
-          .eq("user_id", user.id)
-          .is("shops.deleted_at", null),
-      ]);
+      const [profileRes, membershipsRes] =
+        prefetched && prefetchUserId === user.id
+          ? await prefetched
+          : await Promise.all([
+              supabase
+                .from("profiles")
+                .select("*")
+                .eq("id", user.id)
+                .single<Profile>(),
+              supabase
+                .from("shop_members")
+                .select("shop_id, role, shops!inner(*)")
+                .eq("user_id", user.id)
+                .is("shops.deleted_at", null),
+            ]);
 
       const profile = profileRes.data;
 
@@ -232,17 +262,35 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
         return;
       }
 
-      if (activeShop) {
-        Promise.all([
-          supabase.from("rooms").select("*").eq("shop_id", activeShop.id),
-          fetchAllProducts(supabase, activeShop.id),
-        ]).then(([roomsRes, products]) => {
-          seedLocalCache(
-            activeShop,
-            (roomsRes.data as Room[]) ?? [],
-            products,
-          ).catch(console.error);
-        });
+      if (activeShop && lastSeededKey !== `${user.id}:${activeShop.id}`) {
+        const seedKey = `${user.id}:${activeShop.id}`;
+        // Offline-cache refresh is not needed to show the app: run it when the
+        // browser is idle so it never competes with the first screen.
+        const refreshCache = () => {
+          lastSeededKey = seedKey;
+          Promise.all([
+            supabase.from("rooms").select("*").eq("shop_id", activeShop.id),
+            fetchAllProducts(supabase, activeShop.id),
+          ])
+            .then(([roomsRes, products]) =>
+              seedLocalCache(
+                activeShop,
+                (roomsRes.data as Room[]) ?? [],
+                products,
+              ),
+            )
+            .catch((err) => {
+              lastSeededKey = null; // let the next init retry
+              console.error(err);
+            });
+        };
+        const idle = (
+          window as unknown as {
+            requestIdleCallback?: (cb: () => void, o?: object) => void;
+          }
+        ).requestIdleCallback;
+        if (idle) idle(refreshCache, { timeout: 3000 });
+        else setTimeout(refreshCache, 800);
       }
 
       setAll(
@@ -286,6 +334,7 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
           useRestockStore.getState().clearForUser(signedOutUserId);
         else useRestockStore.getState().clearAll();
         initialised.current = false;
+        lastSeededKey = null; // local cache is wiped below
         reset();
         // Clear persisted shop context so the next user starts clean
         useAuthStore.persist.clearStorage();
