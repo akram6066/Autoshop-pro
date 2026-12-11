@@ -91,12 +91,16 @@ export function useSetMemberPermissions(shopId: string) {
       permissions: Partial<Record<PermissionKey, boolean>>;
     }) => {
       const supabase = createClient();
+      // A request that never answers would leave the Save button on "Saving…" forever with no
+      // message. Give up after 20 s so the owner sees an error and can try again.
       const call = (permissions: Record<string, boolean>) =>
-        supabase.rpc("set_member_permissions", {
-          p_shop_id: shopId,
-          p_user_id: vars.userId,
-          p_permissions: permissions,
-        });
+        supabase
+          .rpc("set_member_permissions", {
+            p_shop_id: shopId,
+            p_user_id: vars.userId,
+            p_permissions: permissions,
+          })
+          .abortSignal(AbortSignal.timeout(20_000));
       let permissions = vars.permissions as Record<string, boolean>;
       let { data, error } = await call(permissions);
       // The app can be deployed before the database migration that adds a permission key
