@@ -34,7 +34,7 @@ export default function HeroSection({ startingPrice }: HeroSectionProps) {
   return (
     <section
       aria-labelledby="hero-title"
-      className="relative overflow-hidden border-b border-black/[0.07] bg-white pb-14 pt-10 sm:pb-20 sm:pt-14 lg:pb-20 lg:pt-16"
+      className="relative overflow-hidden border-b border-black/[0.07] bg-white pb-14 pt-10 sm:pb-16 sm:pt-12 lg:pb-16 lg:pt-10"
     >
       <div
         aria-hidden="true"
@@ -46,17 +46,17 @@ export default function HeroSection({ startingPrice }: HeroSectionProps) {
             <Badge icon={Store}>For any shop that sells products</Badge>
             <h1
               id="hero-title"
-              className="mt-6 text-[2.125rem] font-bold leading-[1.1] tracking-tight text-balance sm:text-5xl lg:text-[2.75rem] xl:text-[3.25rem]"
+              className="mt-5 text-[2.125rem] font-bold leading-[1.1] tracking-tight text-balance sm:text-5xl lg:text-[2.75rem] xl:text-[3.25rem]"
             >
               Know your stock.{" "}
               <span className="text-brand-600">Close every sale.</span>
             </h1>
-            <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-ink-secondary sm:text-lg lg:mx-0">
+            <p className="mx-auto mt-4 max-w-xl text-base leading-relaxed text-ink-secondary sm:text-lg lg:mx-0">
               Take M-Pesa, cash or credit at the counter, and watch your stock
               update with every sale. It keeps selling when the internet goes
               down.
             </p>
-            <div className="mt-8 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center lg:justify-start">
+            <div className="mt-6 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center lg:justify-start">
               <ButtonLink href="/signup" arrow>
                 Start free
               </ButtonLink>
@@ -69,7 +69,7 @@ export default function HeroSection({ startingPrice }: HeroSectionProps) {
                 Chat on WhatsApp
               </ButtonLink>
             </div>
-            <ul className="mt-7 flex flex-col items-center gap-2 text-[13px] font-medium text-ink-secondary sm:flex-row sm:flex-wrap sm:justify-center sm:gap-x-6 lg:justify-start">
+            <ul className="mt-5 flex flex-col items-center gap-2 text-[13px] font-medium text-ink-secondary sm:flex-row sm:flex-wrap sm:justify-center sm:gap-x-6 lg:justify-start">
               {proofPoints.map((point) => (
                 <li key={point} className="inline-flex items-center gap-1.5">
                   <CheckCircle2
@@ -85,13 +85,16 @@ export default function HeroSection({ startingPrice }: HeroSectionProps) {
 
           {/* Product: real POS screens. Desktop frame from sm up; the app's own phone layout on small screens. */}
           <div className="lg:col-span-7">
-            <BrowserFrame url={`${APP_HOST}/pos`} className="hidden sm:block">
+            <BrowserFrame
+              url={`${APP_HOST}/pos`}
+              className="hidden shadow-[0_32px_80px_-28px_rgba(11,13,18,0.4)] sm:block xl:-mr-6"
+            >
               <Image
                 src={DESKTOP.src}
                 alt="Kazivida point of sale: a product grid with category, SKU, price and stock, and a cart with two items, M-Pesa selected and a Charge button"
                 width={DESKTOP.width}
                 height={DESKTOP.height}
-                sizes="(max-width: 1024px) 94vw, 700px"
+                sizes="(max-width: 1024px) 94vw, 760px"
                 loading="eager"
                 fetchPriority="high"
                 className="block h-auto w-full"

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
+import { useSidebarInset } from "@/hooks/useSidebarInset";
 import { useAuthStore, selectShopId, selectShops } from "@/stores/authStore";
 import {
   useProducts,
@@ -163,6 +164,7 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
   const currentShopId = useAuthStore(selectShopId);
   const shops = useAuthStore(selectShops);
   const { mutate: transferStock, isPending } = useTransferStock();
+  const sidebarRight = useSidebarInset();
 
   const [transferId] = useState(() => crypto.randomUUID());
   const [variantId, setVariantId] = useState("");
@@ -370,13 +372,18 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
 
   return (
     <>
-      <div className="fixed inset-0 bg-black/40 z-40" onClick={onClose} />
-      {/* Side panel: slides in from the right and leaves the page visible beside it. */}
-      <div className="fixed inset-y-0 right-0 z-50 flex w-full sm:max-w-[36rem] p-3 sm:p-4 pointer-events-none">
+      <div
+        className="fixed inset-0 bg-black/60 z-40 backdrop-blur-sm"
+        onClick={onClose}
+      />
+      <div
+        style={sidebarRight ? { paddingLeft: sidebarRight + 32 } : undefined}
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 lg:pr-8 pointer-events-none"
+      >
         <div
           role="dialog"
           aria-label="Transfer stock"
-          className="h-full w-full flex flex-col pointer-events-auto rounded-2xl overflow-hidden animate-in slide-in-from-right duration-300"
+          className="w-full max-w-3xl flex flex-col pointer-events-auto rounded-2xl max-h-full"
           style={{
             background: "var(--color-popup-bg, #ffffff)",
             border: "1px solid var(--color-border)",
@@ -425,7 +432,7 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
               onSubmit={handleSubmit}
               className="space-y-8"
             >
-              <div className="grid grid-cols-1 gap-8">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-10">
                 {/* FROM COLUMN */}
                 <div className="space-y-5">
                   <div className="flex items-center gap-2 pb-2 border-b border-[var(--color-border-subtle)]">
@@ -755,7 +762,7 @@ export function TransferModal({ product, onClose }: TransferModalProps) {
           </div>
 
           {/* Footer Actions */}
-          <div className="px-6 py-5 border-t border-[var(--color-border-subtle)] bg-[var(--color-surface-1)] flex items-center justify-end gap-3 shrink-0">
+          <div className="px-6 py-5 border-t border-[var(--color-border-subtle)] bg-[var(--color-surface-1)] flex items-center justify-end gap-3 shrink-0 rounded-b-2xl">
             <button
               type="button"
               onClick={onClose}

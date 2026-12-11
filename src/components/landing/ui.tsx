@@ -108,12 +108,13 @@ const BUTTON_VARIANT: Record<
   string
 > = {
   primary:
-    "bg-brand-500 text-white shadow-sm hover:bg-brand-600 active:bg-brand-700",
+    "bg-brand-500 text-white shadow-[0_10px_24px_-8px_rgba(37,99,235,0.6)] hover:-translate-y-px hover:bg-brand-600 hover:shadow-[0_14px_28px_-8px_rgba(37,99,235,0.65)] active:translate-y-0 active:bg-brand-700 active:shadow-sm",
   secondary:
-    "border border-black/15 bg-white text-ink-primary hover:bg-surface-2",
-  inverse: "bg-white text-brand-700 hover:bg-brand-50",
+    "border border-black/15 bg-white text-ink-primary shadow-[0_6px_16px_-8px_rgba(11,13,18,0.28)] hover:-translate-y-px hover:bg-surface-2 hover:shadow-[0_10px_22px_-8px_rgba(11,13,18,0.32)] active:translate-y-0 active:shadow-sm",
+  inverse:
+    "bg-white text-brand-700 shadow-[0_10px_24px_-8px_rgba(8,18,60,0.55)] hover:-translate-y-px hover:bg-brand-50 active:translate-y-0 active:shadow-sm",
   "inverse-outline":
-    "border border-white/30 bg-brand-600 text-white hover:bg-brand-500",
+    "border border-white/30 bg-brand-600 text-white shadow-[0_8px_20px_-10px_rgba(8,18,60,0.5)] hover:-translate-y-px hover:bg-brand-500 active:translate-y-0 active:shadow-sm",
 };
 
 export function ButtonLink({
@@ -127,7 +128,7 @@ export function ButtonLink({
 }: ButtonLinkProps) {
   const sizing =
     size === "lg" ? "px-6 py-3.5 text-[15px]" : "px-4 py-2.5 text-sm";
-  const classes = `inline-flex items-center justify-center gap-2 rounded-xl font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 ${sizing} ${BUTTON_VARIANT[variant]} ${className}`;
+  const classes = `inline-flex items-center justify-center gap-2 rounded-xl font-semibold whitespace-nowrap transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 ${sizing} ${BUTTON_VARIANT[variant]} ${className}`;
   const content = (
     <>
       {children}
