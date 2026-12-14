@@ -37,6 +37,22 @@ function isAuthRoute(pathname: string): boolean {
   return pathname === "/login" || pathname === "/signup";
 }
 
+function isAuthFetchFailure(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as { name?: unknown; status?: unknown; message?: unknown };
+  if (err.name === "AuthRetryableFetchError") return true;
+  if (err.status === 0) return true;
+  const msg = typeof err.message === "string" ? err.message.toLowerCase() : "";
+  return (
+    msg.includes("fetch failed") ||
+    msg.includes("failed to fetch") ||
+    msg.includes("network") ||
+    msg.includes("enotfound") ||
+    msg.includes("econnrefused") ||
+    msg.includes("timed out")
+  );
+}
+
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
 
@@ -55,6 +71,11 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   const isProtected = isShop || isAdmin;
   const isRoot = pathname === "/";
   const isAuth = isAuthRoute(pathname);
+  // /?home=1 opens the public home page on purpose; the client then drops a
+  // session cookie so later links to "/" (logo, "Home") stay on it too.
+  const viewHome =
+    request.nextUrl.searchParams.get("home") === "1" ||
+    request.cookies.get("kz_home")?.value === "1";
 
   // Fast-path: skip routes that need neither protection nor auth-based redirection.
   if (!isProtected && !isRoot && !isAuth) return NextResponse.next();
@@ -127,24 +148,32 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     // request — never trusts the client-side session object alone.
     const {
       data: { user },
-      error: userError,
+      error: authError,
     } = await supabase.auth.getUser();
 
     // A temporary hiccup of the auth server (a deploy cold start, a maintenance window, a dropped
     // connection) comes back as { user: null, error } instead of throwing. That is NOT "logged
     // out": a person who has a session cookie is let through to the shop so its own check (and the
     // offline cache) can carry on, instead of being thrown to the login page.
-    if (!user && isShop && hasAuthCookie && isTransientAuthError(userError)) {
+    if (!user && isShop && hasAuthCookie && isTransientAuthError(authError)) {
       return response;
     }
 
     if (user) {
       // Authenticated users visiting root or auth pages (login/signup) are
       // directed straight to the dashboard so they never see the landing page.
-      if (isRoot || isAuth) {
+      // Customers never see the landing page while signed in. A platform admin can
+      // open it on purpose with /?home=1 (not offered anywhere in the customer UI).
+      if (isAuth || (isRoot && !viewHome)) {
         return NextResponse.redirect(new URL("/dashboard", request.url));
       }
       return response;
+    }
+
+    // @supabase/auth-js catches network errors into AuthRetryableFetchError and
+    // resolves with user: null instead of throwing. Route those to the offline fallback.
+    if (authError && isAuthFetchFailure(authError)) {
+      throw authError;
     }
 
     // Unauthenticated user trying to access a protected shop or admin route
@@ -164,8 +193,11 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     }
     // If root route with auth cookie (e.g. desktop/mobile app opened offline),
     // redirect to dashboard so the offline app/POS can load.
-    if (isRoot && hasAuthCookie) {
+    if (isRoot && hasAuthCookie && !viewHome) {
       return NextResponse.redirect(new URL("/dashboard", request.url));
+    }
+    if (isAdmin) {
+      return NextResponse.redirect(new URL("/login", request.url));
     }
     return response;
   }

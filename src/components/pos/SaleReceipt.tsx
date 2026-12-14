@@ -9,9 +9,14 @@ import {
 } from "@/types/app";
 import { useAuthStore } from "@/stores/authStore";
 import {
+  PaperSizeSelector,
   ReceiptDocument,
   ReceiptPrint,
 } from "@/app/(shop)/sales/_components/ReceiptPrint";
+import {
+  getReceiptPaperOption,
+  useReceiptPaperSize,
+} from "@/lib/receipt/paperSize";
 
 export interface ReceiptData {
   saleId: string;
@@ -37,6 +42,8 @@ export function SaleReceipt({
   const staffName = profile?.full_name || "Staff";
   const [createdAt] = useState(() => new Date().toISOString());
   const [showPreview, setShowPreview] = useState(false);
+  const [paperSize, setPaperSize] = useReceiptPaperSize();
+  const paperOption = getReceiptPaperOption(paperSize);
 
   useEffect(() => {
     if (!showPreview) return;
@@ -60,6 +67,7 @@ export function SaleReceipt({
     products: {
       name: item.product?.name ?? "Unknown",
       sku: item.product?.sku ?? null,
+      size: item.variantSize ?? item.product?.size ?? null,
     },
   }));
 
@@ -151,6 +159,9 @@ export function SaleReceipt({
               </>
             )}
         </div>
+        <div className="mb-4 flex items-center justify-center">
+          <PaperSizeSelector value={paperSize} onChange={setPaperSize} />
+        </div>
         <div className="flex flex-col sm:flex-row gap-2.5">
           <button
             type="button"
@@ -199,7 +210,7 @@ export function SaleReceipt({
               }}
             >
               <div
-                className="flex items-center justify-between gap-3 p-4 sm:p-5"
+                className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5"
                 style={{ borderBottom: "1px solid var(--color-surface-2)" }}
               >
                 <div>
@@ -217,7 +228,11 @@ export function SaleReceipt({
                     Receipt preview
                   </h3>
                 </div>
-                <div className="flex items-center gap-2 sm:gap-3">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                  <PaperSizeSelector
+                    value={paperSize}
+                    onChange={setPaperSize}
+                  />
                   <button
                     type="button"
                     onClick={() => window.print()}
@@ -239,11 +254,14 @@ export function SaleReceipt({
                 className="overflow-y-auto flex-1 p-3 sm:p-6"
                 style={{ background: "var(--color-surface-2)" }}
               >
-                <div className="mx-auto w-full rounded-xl bg-white p-4 sm:p-8 shadow-sm border border-gray-200">
+                <div
+                  className={`mx-auto ${paperOption.previewMaxWidthClass} rounded-xl bg-white ${paperOption.isThermal ? "p-3.5" : "p-4 sm:p-8"} shadow-sm border border-gray-200`}
+                >
                   <ReceiptDocument
                     sale={printableSale}
                     items={receiptItems}
                     shop={shop}
+                    paperSize={paperSize}
                   />
                 </div>
               </div>
@@ -253,7 +271,12 @@ export function SaleReceipt({
       )}
 
       {/* Hidden Printable Receipt */}
-      <ReceiptPrint sale={printableSale} items={receiptItems} shop={shop} />
+      <ReceiptPrint
+        sale={printableSale}
+        items={receiptItems}
+        shop={shop}
+        paperSize={paperSize}
+      />
     </div>
   );
 }

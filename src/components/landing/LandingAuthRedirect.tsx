@@ -19,7 +19,8 @@ function getIsAuthenticatedLocally(): boolean {
 /**
  * Ensures authenticated users visiting or launching the app on the root URL
  * (including installed desktop and mobile PWAs) are immediately routed to
- * their dashboard instead of seeing the marketing landing page.
+ * their dashboard instead of seeing the marketing landing page. Exception:
+ * /?home=1 (used by platform admins to review the public site).
  */
 export function LandingAuthRedirect() {
   const router = useRouter();
@@ -44,6 +45,13 @@ export function LandingAuthRedirect() {
       window.matchMedia("(display-mode: standalone)").matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone ===
         true;
+
+    // A platform admin who opened /?home=1 on purpose stays on the home page.
+    if (url.searchParams.get("home") === "1") {
+      document.cookie = "kz_home=1; path=/; SameSite=Lax"; // session-only
+      return;
+    }
+    if (document.cookie.split("; ").includes("kz_home=1")) return;
 
     // 3. Fast synchronous check: if shopId/shop is already persisted in local store, redirect immediately
     if (getIsAuthenticatedLocally()) {

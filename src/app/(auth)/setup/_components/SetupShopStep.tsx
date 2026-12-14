@@ -30,7 +30,8 @@ export default function SetupShopStep({
         className="text-base mb-8"
         style={{ color: "var(--color-ink-secondary)" }}
       >
-        Your shop name will appear on receipts and reports.
+        Your shop name, address, and phone number will appear on receipts and
+        reports.
       </p>
       <div className="space-y-4">
         <div>
@@ -75,7 +76,7 @@ export default function SetupShopStep({
             inputMode="tel"
             autoComplete="tel"
             placeholder="e.g. +254 799 964 428"
-            maxLength={20}
+            maxLength={30}
             value={shopPhone}
             onChange={(e) => onShopPhoneChange(e.target.value)}
           />

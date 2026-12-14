@@ -193,7 +193,7 @@ const SETTINGS_GROUPS: SettingsGroup[] = [
       {
         href: "/settings/shop",
         label: "Shop Details",
-        description: "Name, address, and global settings",
+        description: "Name, address, phone, and global settings",
         Icon: ShopIcon,
       },
       {

@@ -16,6 +16,7 @@ export const PERMISSION_KEYS = [
   "process_returns",
   "delete_customers",
   "view_reports",
+  "approve_transfers",
 ] as const;
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
@@ -31,6 +32,7 @@ export const PERMISSION_DEFAULTS: PermissionMap = {
   process_returns: true,
   delete_customers: true,
   view_reports: false,
+  approve_transfers: false,
 };
 
 export interface PermissionInfo {
@@ -80,6 +82,12 @@ export const PERMISSION_INFO: PermissionInfo[] = [
     key: "view_reports",
     label: "View reports",
     description: "Open the Reports pages.",
+  },
+  {
+    key: "approve_transfers",
+    label: "Approve incoming transfers",
+    description:
+      "Accept or reject stock that another shop of the same owner sends to this shop.",
   },
 ];
 
@@ -166,6 +174,7 @@ export const PERMISSION_PRESETS: PermissionPreset[] = [
       process_returns: true,
       delete_customers: false,
       view_reports: false,
+      approve_transfers: false,
     },
   },
   {
@@ -182,6 +191,7 @@ export const PERMISSION_PRESETS: PermissionPreset[] = [
       process_returns: true,
       delete_customers: false,
       view_reports: false,
+      approve_transfers: false,
     },
   },
   {
@@ -198,6 +208,7 @@ export const PERMISSION_PRESETS: PermissionPreset[] = [
       process_returns: true,
       delete_customers: true,
       view_reports: true,
+      approve_transfers: true,
     },
   },
 ];

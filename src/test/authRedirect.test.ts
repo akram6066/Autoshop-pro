@@ -86,6 +86,38 @@ describe("Proxy Route Protection and Root Redirects", () => {
     expect(res.headers.get("location")).toBe("https://autoshop.app/dashboard");
   });
 
+  it("lets a signed-in admin open the home page on purpose with /?home=1", async () => {
+    mockGetUser.mockResolvedValueOnce({
+      data: { user: { id: "admin_1", email: "admin@example.com" } },
+      error: null,
+    });
+
+    const req = new NextRequest("https://autoshop.app/?home=1", {
+      headers: { cookie: "sb-mockproject-auth-token=valid-jwt-token" },
+    });
+    const res = await proxy(req);
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  it("keeps a signed-in admin on the home page for later links to / once /?home=1 was opened", async () => {
+    mockGetUser.mockResolvedValueOnce({
+      data: { user: { id: "admin_1", email: "admin@example.com" } },
+      error: null,
+    });
+
+    const req = new NextRequest("https://autoshop.app/", {
+      headers: {
+        cookie: "sb-mockproject-auth-token=valid-jwt-token; kz_home=1",
+      },
+    });
+    const res = await proxy(req);
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
   it("redirects authenticated users on /login directly to /dashboard", async () => {
     mockGetUser.mockResolvedValueOnce({
       data: { user: { id: "user_123", email: "user@example.com" } },
@@ -134,5 +166,93 @@ describe("Proxy Route Protection and Root Redirects", () => {
 
     expect(res.status).toBe(307);
     expect(res.headers.get("location")).toBe("https://autoshop.app/dashboard");
+  });
+
+  it("allows /dashboard through offline when getUser resolves with AuthRetryableFetchError and auth cookie is present", async () => {
+    mockGetUser.mockResolvedValueOnce({
+      data: { user: null },
+      error: {
+        name: "AuthRetryableFetchError",
+        status: 0,
+        message: "fetch failed",
+      },
+    });
+
+    const req = new NextRequest("https://autoshop.app/dashboard", {
+      headers: {
+        cookie: "sb-mockproject-auth-token=cached-token",
+      },
+    });
+
+    const res = await proxy(req);
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  it("redirects root (/) to /dashboard when getUser resolves with AuthRetryableFetchError and auth cookie is present", async () => {
+    mockGetUser.mockResolvedValueOnce({
+      data: { user: null },
+      error: {
+        name: "AuthRetryableFetchError",
+        status: 0,
+        message: "fetch failed",
+      },
+    });
+
+    const req = new NextRequest("https://autoshop.app/", {
+      headers: {
+        cookie: "sb-mockproject-auth-token=cached-token",
+      },
+    });
+
+    const res = await proxy(req);
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe("https://autoshop.app/dashboard");
+  });
+
+  it("redirects /dashboard to /login when getUser resolves with an invalid-session AuthApiError", async () => {
+    mockGetUser.mockResolvedValueOnce({
+      data: { user: null },
+      error: {
+        name: "AuthApiError",
+        status: 401,
+        message: "Invalid JWT",
+      },
+    });
+
+    const req = new NextRequest("https://autoshop.app/dashboard", {
+      headers: {
+        cookie: "sb-mockproject-auth-token=expired-token",
+      },
+    });
+
+    const res = await proxy(req);
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe("https://autoshop.app/login");
+  });
+
+  it("redirects /admin to /login even when getUser fails due to network outage", async () => {
+    mockGetUser.mockResolvedValueOnce({
+      data: { user: null },
+      error: {
+        name: "AuthRetryableFetchError",
+        status: 0,
+        message: "fetch failed",
+      },
+    });
+
+    const req = new NextRequest("https://autoshop.app/admin/shops", {
+      headers: {
+        cookie: "sb-mockproject-auth-token=cached-token",
+      },
+    });
+
+    const res = await proxy(req);
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe("https://autoshop.app/login");
   });
 });

@@ -2,21 +2,41 @@
 import { useState, useTransition } from "react";
 import { useMounted } from "@/hooks/useMounted";
 import { createClient } from "@/lib/supabase/client";
-import { useAuthStore, selectShop, selectShopId } from "@/stores/authStore";
+import {
+  useAuthStore,
+  selectShop,
+  selectShopId,
+  selectShops,
+} from "@/stores/authStore";
+import { seedShop } from "@/lib/db/instance";
 import { shopSchema } from "@/lib/validations/domain";
 import { friendlyError } from "@/lib/api/errors";
 import type { Shop } from "@/types/app";
+
+interface ShopDraft {
+  shopId: string | null;
+  name?: string;
+  address?: string;
+  phone?: string;
+}
 
 export function ShopForm() {
   const supabase = createClient();
   const shop = useAuthStore(selectShop);
   const shopId = useAuthStore(selectShopId);
+  const shops = useAuthStore(selectShops);
   const setShop = useAuthStore((s) => s.setShop);
+  const setShops = useAuthStore((s) => s.setShops);
   const [isPending, startTransition] = useTransition();
   const mounted = useMounted();
-  const [shopName, setShopName] = useState(shop?.name ?? "");
-  const [shopAddress, setShopAddress] = useState(shop?.address ?? "");
-  const [shopPhone, setShopPhone] = useState(shop?.phone ?? "");
+  // Keep user edits scoped to the active shop; until a field is edited, show
+  // live store values so hydration or switching shops populates the form.
+  const [draft, setDraft] = useState<ShopDraft>({ shopId: shop?.id ?? null });
+  const activeDraft: ShopDraft =
+    draft.shopId === (shop?.id ?? null) ? draft : { shopId: shop?.id ?? null };
+  const shopName = activeDraft.name ?? shop?.name ?? "";
+  const shopAddress = activeDraft.address ?? shop?.address ?? "";
+  const shopPhone = activeDraft.phone ?? shop?.phone ?? "";
   const [msg, setMsg] = useState("");
 
   async function handleSubmit(e: React.FormEvent) {
@@ -47,7 +67,15 @@ export function ShopForm() {
         return;
       }
       // Keep fields the function does not return (plan, purchasing switch...) from the cached shop.
-      setShop({ ...shop, ...(data as unknown as Shop) } as Shop);
+      const updatedShop = { ...shop, ...(data as unknown as Shop) } as Shop;
+      setShop(updatedShop);
+      setShops(
+        shops.map((s) =>
+          s.id === updatedShop.id ? { ...s, ...updatedShop } : s,
+        ),
+      );
+      seedShop(updatedShop).catch(() => {});
+      setDraft({ shopId: updatedShop.id });
       setMsg("Saved!");
       setTimeout(() => setMsg(""), 2000);
     });
@@ -61,7 +89,7 @@ export function ShopForm() {
           <input
             className="input"
             value={shopName}
-            onChange={(e) => setShopName(e.target.value)}
+            onChange={(e) => setDraft({ ...activeDraft, name: e.target.value })}
             maxLength={200}
             required
           />
@@ -71,7 +99,9 @@ export function ShopForm() {
           <input
             className="input"
             value={shopAddress}
-            onChange={(e) => setShopAddress(e.target.value)}
+            onChange={(e) =>
+              setDraft({ ...activeDraft, address: e.target.value })
+            }
             placeholder="Optional"
             maxLength={500}
           />
@@ -86,9 +116,11 @@ export function ShopForm() {
             inputMode="tel"
             autoComplete="tel"
             value={shopPhone}
-            onChange={(e) => setShopPhone(e.target.value)}
+            onChange={(e) =>
+              setDraft({ ...activeDraft, phone: e.target.value })
+            }
             placeholder="Optional, e.g. +254 799 964 428"
-            maxLength={20}
+            maxLength={30}
           />
         </div>
       </div>

@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { Menu, X, ArrowRight } from "lucide-react";
 import Container from "./Container";
+import { useLandingSession } from "./useLandingSession";
 
 const NAV_LINKS = [
   { href: "/", label: "Home" },
@@ -19,6 +20,8 @@ const NAV_LINKS = [
 export default function LandingNav() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  // Only platform admins get the shortcuts; customers never see them.
+  const { signedIn, isAdmin } = useLandingSession();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
@@ -87,19 +90,41 @@ export default function LandingNav() {
 
           {/* Desktop CTAs */}
           <div className="hidden md:flex items-center gap-3">
-            <Link
-              href="/login"
-              className="px-4 py-2 text-[14px] font-medium text-ink-primary hover:text-brand-600 rounded-lg hover:bg-brand-50 transition-colors"
-            >
-              Sign In
-            </Link>
-            <Link
-              href="/signup"
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-[14px] font-semibold text-white bg-brand-500 hover:bg-brand-600 active:bg-brand-700 transition-colors shadow-[0_1px_2px_rgba(30,63,209,0.25)]"
-            >
-              Get Started
-              <ArrowRight size={15} aria-hidden="true" />
-            </Link>
+            {signedIn && isAdmin ? (
+              <>
+                {isAdmin && (
+                  <Link
+                    href="/admin"
+                    className="px-4 py-2 text-[14px] font-medium text-ink-primary hover:text-brand-600 rounded-lg hover:bg-brand-50 transition-colors"
+                  >
+                    Admin
+                  </Link>
+                )}
+                <Link
+                  href="/dashboard"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-[14px] font-semibold text-white bg-brand-500 hover:bg-brand-600 active:bg-brand-700 transition-colors shadow-[0_1px_2px_rgba(30,63,209,0.25)]"
+                >
+                  Open app
+                  <ArrowRight size={15} aria-hidden="true" />
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link
+                  href="/login"
+                  className="px-4 py-2 text-[14px] font-medium text-ink-primary hover:text-brand-600 rounded-lg hover:bg-brand-50 transition-colors"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  href="/signup"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-[14px] font-semibold text-white bg-brand-500 hover:bg-brand-600 active:bg-brand-700 transition-colors shadow-[0_1px_2px_rgba(30,63,209,0.25)]"
+                >
+                  Get Started
+                  <ArrowRight size={15} aria-hidden="true" />
+                </Link>
+              </>
+            )}
           </div>
 
           {/* Mobile Menu Toggle */}
@@ -148,21 +173,45 @@ export default function LandingNav() {
             </nav>
 
             <div className="flex flex-col gap-3 pt-6">
-              <Link
-                href="/login"
-                onClick={() => setMenuOpen(false)}
-                className="w-full py-3 px-4 text-center text-[15px] font-semibold text-ink-primary bg-surface-2 hover:bg-black/5 border border-black/10 rounded-xl transition-colors"
-              >
-                Sign In
-              </Link>
-              <Link
-                href="/signup"
-                onClick={() => setMenuOpen(false)}
-                className="w-full py-3 px-4 text-center text-[15px] font-semibold text-white bg-brand-500 hover:bg-brand-600 rounded-xl transition-colors inline-flex items-center justify-center gap-2"
-              >
-                Get Started
-                <ArrowRight size={16} aria-hidden="true" />
-              </Link>
+              {signedIn && isAdmin ? (
+                <>
+                  {isAdmin && (
+                    <Link
+                      href="/admin"
+                      onClick={() => setMenuOpen(false)}
+                      className="w-full py-3 px-4 text-center text-[15px] font-semibold text-ink-primary bg-surface-2 hover:bg-black/5 border border-black/10 rounded-xl transition-colors"
+                    >
+                      Admin
+                    </Link>
+                  )}
+                  <Link
+                    href="/dashboard"
+                    onClick={() => setMenuOpen(false)}
+                    className="w-full py-3 px-4 text-center text-[15px] font-semibold text-white bg-brand-500 hover:bg-brand-600 rounded-xl transition-colors inline-flex items-center justify-center gap-2"
+                  >
+                    Open app
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </Link>
+                </>
+              ) : (
+                <>
+                  <Link
+                    href="/login"
+                    onClick={() => setMenuOpen(false)}
+                    className="w-full py-3 px-4 text-center text-[15px] font-semibold text-ink-primary bg-surface-2 hover:bg-black/5 border border-black/10 rounded-xl transition-colors"
+                  >
+                    Sign In
+                  </Link>
+                  <Link
+                    href="/signup"
+                    onClick={() => setMenuOpen(false)}
+                    className="w-full py-3 px-4 text-center text-[15px] font-semibold text-white bg-brand-500 hover:bg-brand-600 rounded-xl transition-colors inline-flex items-center justify-center gap-2"
+                  >
+                    Get Started
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </Link>
+                </>
+              )}
             </div>
           </Container>
         </div>

@@ -633,10 +633,10 @@ body {
   animation: gradient 4s ease infinite;
 }
 
-/* %% Print Receipt Styles (US Letter, fit to page) %% */
+/* %% Print Receipt Styles (US Letter & 80mm-50mm Thermal Rolls, fit to height) %% */
 @page {
   size: letter portrait;
-  margin: 0.45in 0.5in;
+  margin: 0.4in 0.45in;
 }
 
 @media print {
@@ -664,12 +664,32 @@ body {
     position: static !important;
     width: 100% !important;
     max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
     background: #ffffff !important;
     color: #111827 !important;
     box-shadow: none !important;
     border: none !important;
+  }
+
+  #printable-receipt[data-paper="80mm"] {
+    width: 74mm !important;
+    max-width: 74mm !important;
+    margin: 0 auto !important;
+  }
+
+  #printable-receipt[data-paper="58mm"] {
+    width: 53mm !important;
+    max-width: 53mm !important;
+    margin: 0 auto !important;
+  }
+
+  #printable-receipt[data-paper="50mm"] {
+    width: 46mm !important;
+    max-width: 46mm !important;
+    margin: 0 auto !important;
   }
 
   #printable-receipt thead {

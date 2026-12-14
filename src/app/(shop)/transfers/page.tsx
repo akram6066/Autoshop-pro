@@ -5,6 +5,10 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useAuthStore, selectShopId } from "@/stores/authStore";
 import { SearchBar } from "@/components/ui/SearchBar";
+import { useCan } from "@/hooks/useCan";
+import { useTransferDestinations } from "@/hooks/useShopTransferRequests";
+import { SendToShopModal } from "./_components/SendToShopModal";
+import { TransferRequestsPanel } from "./_components/TransferRequestsPanel";
 import { useDebounce } from "@/hooks/useDebounce";
 import {
   fetchTransfers,
@@ -54,6 +58,12 @@ export default function TransfersPage() {
   const [customTo, setCustomTo] = useState("");
   const [search, setSearch] = useState("");
   const debounced = useDebounce(search, 200);
+  const canTransfer = useCan("adjust_stock");
+  const { data: destinations = [] } = useTransferDestinations(
+    shopId,
+    canTransfer,
+  );
+  const [sendOpen, setSendOpen] = useState(false);
 
   // Bounds are derived from the chosen range; the query key uses the day, not
   // the millisecond, so it doesn't refetch on every render.
@@ -138,10 +148,30 @@ export default function TransfersPage() {
         >
           Transfer History
         </h1>
-        <Link href="/inventory" className="btn btn-secondary btn-sm">
-          Go to Inventory to transfer stock
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          {canTransfer && destinations.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => setSendOpen(true)}
+            >
+              Send to another shop
+            </button>
+          )}
+          <Link href="/inventory" className="btn btn-secondary btn-sm">
+            Go to Inventory to transfer stock
+          </Link>
+        </div>
       </div>
+
+      <TransferRequestsPanel />
+      {sendOpen && shopId && (
+        <SendToShopModal
+          shopId={shopId}
+          destinations={destinations}
+          onClose={() => setSendOpen(false)}
+        />
+      )}
 
       {/* Filters */}
       <div className="card p-4 mb-5 space-y-3">

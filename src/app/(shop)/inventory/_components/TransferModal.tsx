@@ -25,7 +25,7 @@ interface SelectOption {
   label: string;
 }
 
-function CustomSelect({
+export function CustomSelect({
   value,
   onChange,
   options,
@@ -127,7 +127,7 @@ function CustomSelect({
   );
 }
 
-function Field({
+export function Field({
   label,
   hint,
   children,

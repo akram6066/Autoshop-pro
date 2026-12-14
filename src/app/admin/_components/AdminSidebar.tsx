@@ -813,6 +813,52 @@ export function AdminSidebar({
           {!isCollapsed && <span>Back to app</span>}
         </Link>
 
+        {/* Public home page (admins only; customers are never sent here while signed in) */}
+        {!isCollapsed && (
+          <Link
+            href="/?home=1"
+            onClick={() => onNavigate?.()}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = "rgba(255,255,255,0.06)";
+              e.currentTarget.style.color = "#e2e8f0";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = "transparent";
+              e.currentTarget.style.color = "#94a3b8";
+            }}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              width: "100%",
+              padding: "9px 12px",
+              borderRadius: 10,
+              textDecoration: "none",
+              fontSize: "0.8125rem",
+              color: "#94a3b8",
+              transition: "background 0.15s, color 0.15s",
+            }}
+          >
+            <svg
+              width="16"
+              height="16"
+              fill="none"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              style={{ flexShrink: 0 }}
+            >
+              <path
+                d="M3 11l9-8 9 8M5 10v10h14V10"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>View home page</span>
+          </Link>
+        )}
+
         {/* Logout */}
         <button
           type="button"

@@ -9,7 +9,15 @@ import { PaymentBadge } from "./PaymentBadge";
 import { useVoidSale } from "@/hooks/useSales";
 import { friendlyError } from "@/lib/api/errors";
 import { useAuthStore } from "@/stores/authStore";
-import { ReceiptDocument, ReceiptPrint } from "./ReceiptPrint";
+import {
+  PaperSizeSelector,
+  ReceiptDocument,
+  ReceiptPrint,
+} from "./ReceiptPrint";
+import {
+  getReceiptPaperOption,
+  useReceiptPaperSize,
+} from "@/lib/receipt/paperSize";
 import { CustomerReturnModal } from "@/components/customers/CustomerReturnModal";
 import { useSaleReturns } from "@/hooks/useCustomers";
 import { summarizeReturns } from "@/lib/sales/returnSummary";
@@ -110,6 +118,8 @@ export function SaleDetailModal({
   const [voidError, setVoidError] = useState("");
   const [returnOpen, setReturnOpen] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
+  const [paperSize, setPaperSize] = useReceiptPaperSize();
+  const paperOption = getReceiptPaperOption(paperSize);
   const isVoided = sale.status === "voided";
   const queryClient = useQueryClient();
 
@@ -242,7 +252,10 @@ export function SaleDetailModal({
                 )}
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {showPreview && (
+                <PaperSizeSelector value={paperSize} onChange={setPaperSize} />
+              )}
               <button
                 type="button"
                 onClick={() => setShowPreview((prev) => !prev)}
@@ -277,12 +290,15 @@ export function SaleDetailModal({
               className="overflow-y-auto flex-1 p-3 sm:p-6"
               style={{ background: "var(--color-surface-2)" }}
             >
-              <div className="mx-auto w-full rounded-xl bg-white p-4 sm:p-8 shadow-sm border border-gray-200">
+              <div
+                className={`mx-auto ${paperOption.previewMaxWidthClass} rounded-xl bg-white ${paperOption.isThermal ? "p-3.5" : "p-4 sm:p-8"} shadow-sm border border-gray-200`}
+              >
                 <ReceiptDocument
                   sale={sale}
                   items={items}
                   shop={shop}
                   returns={returns}
+                  paperSize={paperSize}
                 />
               </div>
             </div>
@@ -839,7 +855,13 @@ export function SaleDetailModal({
       )}
 
       {/* Hidden Printable Receipt */}
-      <ReceiptPrint sale={sale} items={items} shop={shop} returns={returns} />
+      <ReceiptPrint
+        sale={sale}
+        items={items}
+        shop={shop}
+        returns={returns}
+        paperSize={paperSize}
+      />
     </>
   );
 }
