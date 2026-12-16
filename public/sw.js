@@ -60,7 +60,14 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       (event.preloadResponse || Promise.resolve())
         .then((preloaded) => preloaded || fetch(request))
-        .catch(() => caches.match("/offline"))
+        .catch(
+          async () =>
+            (await caches.match("/offline")) ||
+            new Response("You are offline.", {
+              status: 503,
+              statusText: "Service Unavailable",
+            }),
+        ),
     );
     return;
   }
@@ -68,14 +75,28 @@ self.addEventListener("fetch", (event) => {
   // Static assets — cache first
   if (url.pathname.startsWith("/_next/static/")) {
     event.respondWith(
-      caches.match(request).then((cached) => {
+      (async () => {
+        const cached = await caches.match(request);
         if (cached) return cached;
-        return fetch(request).then((res) => {
-          const clone = res.clone();
-          caches.open(STATIC_CACHE).then((c) => c.put(request, clone));
-          return res;
-        });
-      })
+
+        try {
+          const response = await fetch(request);
+          if (response.ok) {
+            try {
+              const cache = await caches.open(STATIC_CACHE);
+              await cache.put(request, response.clone());
+            } catch (error) {
+              console.warn("Unable to cache static asset:", request.url, error);
+            }
+          }
+          return response;
+        } catch {
+          return new Response("Static asset unavailable.", {
+            status: 503,
+            statusText: "Service Unavailable",
+          });
+        }
+      })(),
     );
     return;
   }
