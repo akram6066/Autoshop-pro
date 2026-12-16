@@ -1,5 +1,8 @@
 import "server-only";
 import { adminDb } from "@/lib/admin/db";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+type SubscriptionClient = SupabaseClient;
 
 export type { Plan, SubscriptionInfo } from "./state";
 export { isActive, daysLeft } from "./state";
@@ -7,8 +10,9 @@ import type { SubscriptionInfo, Plan } from "./state";
 
 export async function getSubscription(
   userId: string,
+  client: SubscriptionClient = adminDb(),
 ): Promise<SubscriptionInfo | null> {
-  const { data, error } = await adminDb()
+  const { data, error } = await client
     .from("subscriptions")
     .select(
       `
@@ -21,9 +25,10 @@ export async function getSubscription(
     `,
     )
     .eq("user_id", userId)
-    .single();
+    .maybeSingle();
 
-  if (error || !data) return null;
+  if (error) throw error;
+  if (!data) return null;
   type Row = {
     id: string;
     status: SubscriptionInfo["status"];

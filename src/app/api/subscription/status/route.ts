@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { getSubscription, isActive, daysLeft } from "@/lib/subscription";
-import { adminDb } from "@/lib/admin/db";
+import {
+  getSubscription,
+  isActive,
+  daysLeft,
+  type SubscriptionInfo,
+} from "@/lib/subscription";
 
 export async function GET() {
   const supabase = await createServerSupabaseClient();
@@ -11,20 +15,30 @@ export async function GET() {
   if (!user)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const sub = await getSubscription(user.id);
-  if (!sub) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
-  // The database resolver is the authority on the grace window (its length is a setting),
-  // so the app never re-implements it. Best effort: without it, grace is simply not shown.
-  let inGrace = false;
+  let sub: SubscriptionInfo | null;
+  let inGrace: boolean;
   try {
-    const { data } = await adminDb().rpc("_resolve_user_entitlement_internal", {
+    sub = await getSubscription(user.id, supabase);
+    if (!sub) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+    const { data, error } = await supabase.rpc("resolve_user_entitlement", {
       p_user_id: user.id,
     });
-    const ent = Array.isArray(data) ? data[0] : data;
-    inGrace = !!ent?.in_grace_period && !!ent?.is_paid_entitled;
-  } catch {
-    inGrace = false;
+    if (error) throw error;
+
+    const entitlement = data[0];
+    if (!entitlement)
+      throw new Error("Entitlement resolver returned no result");
+    inGrace = entitlement.in_grace_period && entitlement.is_paid_entitled;
+  } catch (error) {
+    console.error(
+      "[subscription/status] Failed to load subscription status",
+      error,
+    );
+    return NextResponse.json(
+      { error: "Subscription status is temporarily unavailable" },
+      { status: 503 },
+    );
   }
 
   return NextResponse.json({
